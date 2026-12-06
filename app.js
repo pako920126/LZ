@@ -81,17 +81,48 @@ async function stock(code,mkt,held){
     <div>突破參考：升穿 ${f(rp0.bo.entry)} 並放量，止蝕 ${f(rp0.bo.stop)}</div><div class="m">${ps(rp0.bo.entry,rp0.bo.stop)}</div>
     <div class="m">回踩買區歷史測試：${pbt.n} 次，勝率 ${pc(pbt.win)}，平均每次 ${pc(pbt.avg)}，累計 ${pc(pbt.total)}，最大回撤 ${pc(pbt.dd)}${pbt.n<30?'。樣本太少，唔可靠':''}</div>
     <div class="m">止蝕價可能因跳空或跌停無法成交；A股T+1，買入當日唔可以賣。</div>`}
+  charts[code]={k,x,rp:rp0};
   const meta={name:q.name,code,tag,risk:rp0?rp0.level:'—',inZone:!!(rp0&&rp0.inZone),old};
   const html=`<div class="c"><b>${esc(q.name)}</b> ${code} <span class="${cls(q.pct)}">${q.price} ${q.pct}%</span>
   <div class="tag">${tag}${trading()?'（盤中，未收市）':''}</div><div>${why.join('、')||'—'}</div><div>${m5}</div>
   <div class="m">MA21 ${last(x.ma21)?.toFixed(2)??'—'}｜上軌 ${last(x.up)?.toFixed(2)??'—'}｜下軌 ${last(x.low)?.toFixed(2)??'—'}｜ATR ${last(x.atr)?.toFixed(2)??'—'}｜RSI ${last(x.rsi).toFixed(0)}｜KDJ ${last(x.K).toFixed(0)}/${last(x.D).toFixed(0)}</div>
   <div class="m">回測（約 ${k.length} 日）：${bt.n} 次，勝率 ${pc(bt.win)}，累計 ${pc(bt.total)}，按平倉計最大回撤 ${pc(bt.dd)}${bt.open?'，另有1筆未平倉未計':''}${bt.n<30?'。樣本太少，唔可靠':''}</div>
+  <canvas data-k="${code}" style="width:100%;height:240px;margin-top:8px"></canvas>
   ${riskHtml}
   ${await guaHtml(code)}
   <div class="m">行情時間 ${t}</div><label class="m"><input type="checkbox" data-h="${code}" ${held?'checked':''} style="width:auto"> 我持有呢隻</label></div>`;
   const plan=old?`${esc(q.name)}：數據過時，無預案`:`${esc(q.name)}：${tag}。MA21 ${last(x.ma21)?.toFixed(2)}，布林上軌 ${last(x.up)?.toFixed(2)}`;
   return {html,plan,meta};
 }
+
+// ===== K線圖（最近80日，紅升綠跌）=====
+const charts={};
+function drawK(cv,d){
+  const dpr=window.devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;cv.width=W*dpr;cv.height=H*dpr;
+  const g=cv.getContext('2d');g.scale(dpr,dpr);
+  const n=80,all=d.k,k=all.slice(-n),off=all.length-k.length,x=d.x,rp=d.rp,R=52,ph=H*.76,vt=H*.8;
+  let hi=Math.max(...k.map(b=>b.h)),lo=Math.min(...k.map(b=>b.l));
+  if(rp&&rp.pb.valid){lo=Math.min(lo,rp.pb.stop)}
+  const m=(hi-lo)*.04;hi+=m;lo-=m;
+  const y=v=>(hi-v)/(hi-lo)*ph,cw=(W-R)/k.length,X=i=>i*cw+cw/2;
+  g.font='11px -apple-system,sans-serif';g.textBaseline='middle';
+  if(rp&&rp.pb.valid){g.fillStyle='rgba(255,201,77,.16)';g.fillRect(0,y(rp.pb.hi),W-R,y(rp.pb.lo)-y(rp.pb.hi));
+    g.strokeStyle='#ffc94d';g.setLineDash([5,4]);g.beginPath();g.moveTo(0,y(rp.pb.stop));g.lineTo(W-R,y(rp.pb.stop));g.stroke();g.setLineDash([]);
+    g.fillStyle='#ffc94d';g.fillText('止蝕 '+rp.pb.stop.toFixed(2),4,y(rp.pb.stop)-8);
+    g.fillText('買區 '+rp.pb.lo.toFixed(2)+'–'+rp.pb.hi.toFixed(2),4,y(rp.pb.hi)+9)}
+  const vmax=Math.max(...k.map(b=>b.v))||1;
+  k.forEach((b,i)=>{const up=b.c>=b.o,col=up?'#ff5c5c':'#3ecf6e';g.fillStyle=col;g.strokeStyle=col;
+    g.beginPath();g.moveTo(X(i),y(b.h));g.lineTo(X(i),y(b.l));g.stroke();
+    const t=y(Math.max(b.o,b.c)),h=Math.max(1,Math.abs(y(b.o)-y(b.c)));g.fillRect(X(i)-cw*.32,t,cw*.64,h);
+    g.globalAlpha=.45;g.fillRect(X(i)-cw*.32,H-b.v/vmax*(H-vt),cw*.64,b.v/vmax*(H-vt));g.globalAlpha=1});
+  const line=(arr,col,dash)=>{g.strokeStyle=col;g.setLineDash(dash||[]);g.beginPath();let on=false;
+    k.forEach((_,i)=>{const v=arr[off+i];if(v==null){on=false;return}on?g.lineTo(X(i),y(v)):g.moveTo(X(i),y(v));on=true});g.stroke();g.setLineDash([])};
+  line(x.ma21,'#ffc94d');line(x.ma60,'#b07cff');line(x.up,'#888',[3,3]);line(x.low,'#888',[3,3]);
+  g.fillStyle='#999';g.fillText(hi.toFixed(2),W-R+3,8);g.fillText(lo.toFixed(2),W-R+3,ph-6);
+  g.fillStyle='#ccc';g.fillText(k[k.length-1].c.toFixed(2),W-R+3,y(k[k.length-1].c));
+  g.fillStyle='#777';g.fillText(k[0].t.slice(0,8),0,H-vt>14?vt-8:H-4);g.fillText('MA21黃 MA60紫 布林灰',W/2-60,ph+12);
+}
+function drawAll(){document.querySelectorAll('canvas[data-k]').forEach(c=>{const d=charts[c.dataset.k];if(d)try{drawK(c,d)}catch{}})}
 let busy=false;
 async function refresh(){
   if(busy)return;busy=true;$('st').textContent='更新中…';
@@ -102,7 +133,7 @@ async function refresh(){
     const rank=m=>m.old?9:m.tag==='強勢買入候選'?0:m.inZone&&m.risk!=='高'?1:m.tag==='風險退出'?5:m.risk==='高'?4:3;
     const ms=out.map(o=>o.meta).filter(Boolean).sort((p,q)=>rank(p)-rank(q));
     $('scan').innerHTML=ms.length?ms.map(m=>`<div>${esc(m.name)} ${m.code}：風險${m.risk}｜${m.tag}${m.inZone?'｜喺回踩區':''}</div>`).join('')+'<div class="m">排序只係整理優先次序，唔係叫你買。</div>':'無數據';
-    $('stocks').innerHTML=out.map(o=>o.html).join('')||'<div class="m">未加自選股</div>';
+    $('stocks').innerHTML=out.map(o=>o.html).join('')||'<div class="m">未加自選股</div>';drawAll();
     $('plan').innerHTML=`<div>大盤：${mkt.state}</div>`+out.map(o=>`<div>${o.plan}</div>`).join('')+'<div class="m">高開唔追；平開睇15–30分鐘；低開檢查支持位。收市後更新先作準。</div>';
     $('st').textContent='已更新 '+now().slice(8,10)+':'+now().slice(10,12);
   }catch(e){$('st').textContent='更新失敗：'+e.message+'。唔好用畫面上嘅舊信號。';$('mkt').textContent='無數據';$('stocks').innerHTML='';$('scan').textContent='無數據';$('plan').textContent='無數據'}
