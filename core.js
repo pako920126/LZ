@@ -86,4 +86,61 @@ function backtestPB(k,code,cost=0.002){
   let eq=1,pk=1,dd=0;for(const r of tr){eq*=1+r;pk=Math.max(pk,eq);dd=Math.max(dd,1-eq/pk)}
   return {n:tr.length,win:tr.length?tr.filter(r=>r>0).length/tr.length:0,avg:tr.length?tr.reduce((a,b)=>a+b,0)/tr.length:0,total:eq-1,dd,open:pos!==null};
 }
-if(typeof module!=='undefined')module.exports={riskPlan,position,backtestPB,indicators,decide,backtest,fullCode,sma,last};
+
+// ===== 智能機器人：買賣點確認、洗盤／動能判斷 =====
+function botEngine(k,x,code,cost=0.002){
+  const n=k.length;if(n<70)return null;
+  const hist=x.dif.map((d,i)=>2*(d-x.dea[i])),lim=limitPct(code)-.005;
+  const mx=(a,s,e)=>Math.max(...a.slice(s,e)),mn=(a,s,e)=>Math.min(...a.slice(s,e));
+  const sum=c=>c.reduce((s,t)=>s+(t.ok?t.p:0),0);
+  const buyC=i=>{const b=k[i],touched=[1,2,3].some(d=>k[i-d].l<x.low[i-d]);
+    const c=[{n:'下軌收復（近3日跌穿布林下軌，今日收返入面）',p:2,ok:touched&&b.c>x.low[i]},
+      {n:'超賣回升（RSI近4日低過35，今日回升）',p:1,ok:mn(x.rsi,i-4,i)<35&&x.rsi[i]>x.rsi[i-1]},
+      {n:'KDJ低位金叉（50以下）',p:1,ok:x.K[i]>x.D[i]&&x.K[i-1]<=x.D[i-1]&&x.K[i]<50},
+      {n:'MACD柱連續2日收斂／轉強',p:1,ok:hist[i]>hist[i-1]&&hist[i-1]>hist[i-2]},
+      {n:'放量陽線（成交量>20日均量1.2倍）',p:1,ok:b.c>b.o&&b.v>1.2*x.vol20[i-1]}];
+    const score=sum(c);return {c,score,need:4,ok:(c[0].ok||c[1].ok)&&b.c>b.o&&score>=4,must:'必須：下軌收復或超賣回升，而且今日收陽線'}};
+  const sellC=i=>{const b=k[i],body=Math.abs(b.c-b.o),upS=b.h-Math.max(b.o,b.c);
+    const c=[{n:'觸及布林上軌，或升到MA60受阻回落',p:2,ok:b.h>=x.up[i]*.995||(b.h>=x.ma60[i]*.99&&b.c<x.ma60[i])},
+      {n:'RSI高位回落（近3日曾過65，今日回落）',p:1,ok:mx(x.rsi,i-3,i)>65&&x.rsi[i]<x.rsi[i-1]},
+      {n:'KDJ高位死叉（60以上）',p:1,ok:x.K[i]<x.D[i]&&x.K[i-1]>=x.D[i-1]&&x.K[i]>60},
+      {n:'MACD柱連續2日縮短',p:1,ok:hist[i]<hist[i-1]&&hist[i-1]<hist[i-2]&&hist[i-1]>0},
+      {n:'長上影線，或放量陰線',p:1,ok:(upS>body&&upS>.5*x.atr[i])||(b.c<b.o&&b.v>1.2*x.vol20[i-1])},
+      {n:'收市跌穿MA21',p:2,ok:b.c<x.ma21[i]&&k[i-1].c>=x.ma21[i-1]}];
+    const score=sum(c);return {c,score,need:3,ok:score>=3}};
+  const marks=[],tr=[];let pos=null,pend=null;
+  for(let i=61;i<n;i++){const b=k[i],gap=b.o/k[i-1].c-1;
+    if(pend==='B'){if(gap<lim)pos={e:b.o,bar:i,stop:b.o-2*x.atr[i-1]};pend=null}
+    else if(pend==='S'&&gap>-lim){tr.push({a:pos.bar,b:i,r:b.o/pos.e-1-cost});pos=null;pend=null}
+    if(pos&&!pend&&i>pos.bar){ // T+1：買入當日唔可以賣
+      if(b.l<=pos.stop){tr.push({a:pos.bar,b:i,r:Math.min(b.o,pos.stop)/pos.e-1-cost});marks.push({i,type:'S',why:['觸及止蝕（買價下2倍ATR）']});pos=null;continue}
+      const s=sellC(i);if(s.ok){marks.push({i,type:'S',why:s.c.filter(t=>t.ok).map(t=>t.n)});pend='S'}
+    }else if(!pos&&!pend){const s=buyC(i);if(s.ok){marks.push({i,type:'B',why:s.c.filter(t=>t.ok).map(t=>t.n)});pend='B'}}
+  }
+  let eq=1,pk=1,dd=0;for(const t of tr){eq*=1+t.r;pk=Math.max(pk,eq);dd=Math.max(dd,1-eq/pk)}
+  const stats={n:tr.length,win:tr.length?tr.filter(t=>t.r>0).length/tr.length:0,avg:tr.length?tr.reduce((a,t)=>a+t.r,0)/tr.length:0,total:eq-1,dd,hold:k[n-1].c/k[60].c-1};
+  return {marks,trades:tr,stats,holding:pos!==null||pend==='S',pend,buy:buyC(n-1),sell:sellC(n-1)};
+}
+function judgeNow(k,x){
+  const i=k.length-1;if(i<40)return null;
+  const hist=x.dif.map((d,j)=>2*(d-x.dea[j])),w=k.slice(i-7),atr=x.atr[i],r5=k.slice(i-4),prev=k.slice(i-19,i-4);
+  const avg=a=>a.length?a.reduce((s,b)=>s+b.v,0)/a.length:0,rng=a=>a.reduce((s,b)=>s+b.h-b.l,0)/a.length;
+  const upD=w.filter(b=>b.c>=b.o),dnD=w.filter(b=>b.c<b.o),maxC1=Math.max(...r5.map(b=>b.c)),maxC0=Math.max(...prev.map(b=>b.c));
+  const maxH1=Math.max(...hist.slice(i-4)),maxH0=Math.max(...hist.slice(i-19,i-4));
+  const E=[['w','縮量調整（近5日均量低過20日均量9成）',avg(r5)<.9*x.vol20[i],1],
+   ['w','下跌日成交量細過上漲日',dnD.length>0&&avg(dnD)<.9*avg(upD),1],
+   ['w','守住支持（近5日未創新低，收市喺MA21九八折之上）',Math.min(...r5.map(b=>b.l))>=Math.min(...prev.map(b=>b.l))&&k[i].c>=x.ma21[i]*.98,1],
+   ['w','近5日有2支或以上長下影線',r5.filter(b=>{const lo=Math.min(b.o,b.c)-b.l;return lo>Math.abs(b.c-b.o)&&lo>.4*atr}).length>=2,1],
+   ['w','波幅收窄（近5日平均振幅<之前15日八成）',rng(r5)<.8*rng(prev),1],
+   ['w','MACD柱未轉弱（今日不低於昨日）',hist[i]>=hist[i-1],1],
+   ['x','放量滯漲（近5日有放量，但收市無力或長上影）',r5.some(b=>b.v>1.5*x.vol20[i]&&(Math.abs(b.c-b.o)<.4*atr||b.h-Math.max(b.o,b.c)>Math.abs(b.c-b.o))),1],
+   ['x','頂背離（價格見新高但MACD柱更低）',maxC1>=maxC0*.99&&maxH1<maxH0,2],
+   ['x','下跌日放量（下跌日均量>上漲日1.2倍）',upD.length>0&&avg(dnD)>1.2*avg(upD),1],
+   ['x','連續2日收市喺MA21下面',k[i].c<x.ma21[i]&&k[i-1].c<x.ma21[i-1],1],
+   ['x','MACD柱連續縮短',hist[i]<hist[i-1]&&hist[i-1]<hist[i-2],1],
+   ['x','近5日喺MA60下面受阻（最高價摸到MA60，收市未過）',k[i].c<x.ma60[i]&&Math.max(...r5.map(b=>b.h))>=x.ma60[i]*.99,1]];
+  const wash=E.filter(e=>e[0]==='w'&&e[2]).reduce((s,e)=>s+e[3],0),weak=E.filter(e=>e[0]==='x'&&e[2]).reduce((s,e)=>s+e[3],0);
+  const verdict=wash>=3&&wash-weak>=2?'傾向洗盤／震盪整理':weak>=3&&weak-wash>=2?'傾向上漲動能減弱':'方向未明，等待確認';
+  return {verdict,wash,weak,E,support:Math.min(...w.map(b=>b.l)),resist:Math.max(...w.map(b=>b.h)),ma60:x.ma60[i]};
+}
+if(typeof module!=='undefined')module.exports={botEngine,judgeNow,riskPlan,position,backtestPB,indicators,decide,backtest,fullCode,sma,last};

@@ -82,13 +82,19 @@ async function stock(code,mkt,held){
     <div class="m">回踩買區歷史測試：${pbt.n} 次，勝率 ${pc(pbt.win)}，平均每次 ${pc(pbt.avg)}，累計 ${pc(pbt.total)}，最大回撤 ${pc(pbt.dd)}${pbt.n<30?'。樣本太少，唔可靠':''}</div>
     <div class="m">止蝕價可能因跳空或跌停無法成交；A股T+1，買入當日唔可以賣。</div>`}
   charts[code]={k,x,rp:rp0};
-  const meta={name:q.name,code,tag,risk:rp0?rp0.level:'—',inZone:!!(rp0&&rp0.inZone),old};
+  const bot=botEngine(k,x,code),jn=judgeNow(k,x),lm=bot&&bot.marks.length?bot.marks[bot.marks.length-1]:null,fresh=!!lm&&lm.i===k.length-1&&!old,f2=v=>v.toFixed(2);
+  let botHtml='<div class="m">機器人：數據不足</div>';
+  if(bot&&jn){const st=bot.stats;botHtml=`<div style="margin-top:6px"><b>機器人</b>：${fresh?`<span class="tag">今日出現${lm.type==='B'?'買入':'賣出'}確認信號</span>（${lm.why.join('、')}）${trading()?'，盤中未收市，收市後先作準':''}${lm.type==='B'&&mkt.score<3?'；大盤偏弱，信號降級':''}`:'今日冇新信號'}</div>
+    <div>現況：<b>${jn.verdict}</b> <span class="m">（洗盤證據 ${jn.wash}／動能減弱證據 ${jn.weak}；支持 ${f2(jn.support)}，壓力 ${f2(jn.resist)}）</span></div>
+    <div class="m">機器人歷史模擬：${st.n} 次，勝率 ${pc(st.win)}，累計 ${pc(st.total)}，同期買入持有 ${pc(st.hold)}${st.n<30?'。樣本太少，唔可靠':''}</div>`}
+  const meta={sig:fresh?lm.type:null,name:q.name,code,tag,risk:rp0?rp0.level:'—',inZone:!!(rp0&&rp0.inZone),old};
   const html=`<div class="c"><b>${esc(q.name)}</b> ${code} <span class="${cls(q.pct)}">${q.price} ${q.pct}%</span>
   <div class="tag">${tag}${trading()?'（盤中，未收市）':''}</div><div>${why.join('、')||'—'}</div><div>${m5}</div>
   <div class="m">MA21 ${last(x.ma21)?.toFixed(2)??'—'}｜上軌 ${last(x.up)?.toFixed(2)??'—'}｜下軌 ${last(x.low)?.toFixed(2)??'—'}｜ATR ${last(x.atr)?.toFixed(2)??'—'}｜RSI ${last(x.rsi).toFixed(0)}｜KDJ ${last(x.K).toFixed(0)}/${last(x.D).toFixed(0)}</div>
   <div class="m">回測（約 ${k.length} 日）：${bt.n} 次，勝率 ${pc(bt.win)}，累計 ${pc(bt.total)}，按平倉計最大回撤 ${pc(bt.dd)}${bt.open?'，另有1筆未平倉未計':''}${bt.n<30?'。樣本太少，唔可靠':''}</div>
   <canvas data-k="${code}" style="width:100%;height:240px;margin-top:8px"></canvas>
   <div style="margin-top:4px"><a href="chart.html?code=${code}" style="color:#ffc94d">放大睇完整K線（EXPMA、九轉、MACD、KDJ）›</a></div>
+  ${botHtml}
   ${riskHtml}
   ${await guaHtml(code)}
   <div class="m">行情時間 ${t}</div><label class="m"><input type="checkbox" data-h="${code}" ${held?'checked':''} style="width:auto"> 我持有呢隻</label></div>`;
@@ -131,9 +137,9 @@ async function refresh(){
     const codes=store.get('codes',[]),holds=store.get('holds',[]);
     const mkt=await market();
     const out=await Promise.all(codes.map(c=>stock(c,mkt,holds.includes(c)).catch(e=>({html:`<div class="c">${c}：攞唔到數據（${esc(e.message)}）</div>`,plan:`${c}：無數據`}))));
-    const rank=m=>m.old?9:m.tag==='強勢買入候選'?0:m.inZone&&m.risk!=='高'?1:m.tag==='風險退出'?5:m.risk==='高'?4:3;
+    const rank=m=>m.old?9:m.sig==='B'?0:m.tag==='強勢買入候選'?0:m.inZone&&m.risk!=='高'?1:m.tag==='風險退出'?5:m.risk==='高'?4:3;
     const ms=out.map(o=>o.meta).filter(Boolean).sort((p,q)=>rank(p)-rank(q));
-    $('scan').innerHTML=ms.length?ms.map(m=>`<div>${esc(m.name)} ${m.code}：風險${m.risk}｜${m.tag}${m.inZone?'｜喺回踩區':''}</div>`).join('')+'<div class="m">排序只係整理優先次序，唔係叫你買。</div>':'無數據';
+    $('scan').innerHTML=ms.length?ms.map(m=>`<div>${esc(m.name)} ${m.code}：風險${m.risk}｜${m.tag}${m.inZone?'｜喺回踩區':''}${m.sig==='B'?'｜機器人買入信號':m.sig==='S'?'｜機器人賣出信號':''}</div>`).join('')+'<div class="m">排序只係整理優先次序，唔係叫你買。</div>':'無數據';
     $('stocks').innerHTML=out.map(o=>o.html).join('')||'<div class="m">未加自選股</div>';drawAll();
     $('plan').innerHTML=`<div>大盤：${mkt.state}</div>`+out.map(o=>`<div>${o.plan}</div>`).join('')+'<div class="m">高開唔追；平開睇15–30分鐘；低開檢查支持位。收市後更新先作準。</div>';
     $('st').textContent='已更新 '+now().slice(8,10)+':'+now().slice(10,12);
