@@ -1,0 +1,163 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>獵莊 2.0 選股</title>
+<style>
+body{margin:0 auto;max-width:680px;padding:16px;background:#111;color:#eee;font:15px/1.55 -apple-system,sans-serif}
+h1{font-size:20px;margin:0}h2{font-size:16px;margin:22px 0 8px}h3{font-size:15px;margin:14px 0 4px;color:#ffc94d}
+.c{background:#1e1e1e;border-radius:10px;padding:12px;margin:8px 0}.r{cursor:pointer}
+.m{color:#999;font-size:13px}.up{color:#ff5c5c}.dn{color:#3ecf6e}.tag{font-weight:700;color:#ffc94d}
+input{background:#222;color:#eee;border:1px solid #444;border-radius:8px;padding:9px;width:100%;box-sizing:border-box;font-size:16px}
+button{background:#c62f2f;color:#fff;border:0;border-radius:8px;padding:10px 14px;margin:8px 8px 0 0;font-size:15px}
+.g{display:grid;grid-template-columns:1fr 1fr;gap:8px}.g label{font-size:13px;color:#aaa}
+#fin{overflow-x:auto}table{border-collapse:collapse;width:100%;font-size:12.5px}td,th{white-space:nowrap;padding-right:8px!important;border-bottom:1px solid #333;padding:4px 3px;text-align:right}th:first-child,td:first-child{text-align:left}
+.ok{color:#ff9a3c}.bad{color:#8a8a8a}a{color:#ffc94d;text-decoration:none}
+</style></head><body>
+<a href="index.html" class="m">‹ 返回獵莊</a>
+<h1>獵莊 2.0 · 選股研究</h1>
+<div class="m">全部係公開數據嘅規則篩選，唔係投資建議，亦<b>冇任何保證盈利</b>。</div>
+
+<h2>① 價值＋質量初篩（全市場）</h2>
+<div class="g">
+<div><label>PE 上限</label><input id="f_pe" inputmode="decimal" value="40"></div>
+<div><label>PB 上限</label><input id="f_pb" inputmode="decimal" value="6"></div>
+<div><label>ROE估算 下限 %</label><input id="f_roe" inputmode="decimal" value="8"></div>
+<div><label>最低總市值（億）</label><input id="f_cap" inputmode="decimal" value="50"></div>
+<div><label>最低成交額（億）</label><input id="f_amt" inputmode="decimal" value="1"></div>
+<div><label>顯示頭幾多隻</label><input id="f_top" inputmode="numeric" value="30"></div>
+</div>
+<button id="scan">掃描全市場</button><span id="prog" class="m"></span>
+<div id="list"></div>
+
+<h2>分析指定股票</h2>
+<input id="one" placeholder="股票代碼，例如 600519">
+<button id="ana">分析</button>
+<div id="detail"></div>
+<div class="m" style="margin-top:20px">資料來源：騰訊行情（非官方保證）、東方財富財報（實驗）。ROE 係用 PB÷PE 估算，唔係財報原值。</div>
+
+<script src="core.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const ST={get:(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const f2=v=>v==null||!isFinite(v)?'—':(+v).toFixed(2),pc=v=>(v*100).toFixed(1)+'%',pp=v=>v==null||!isFinite(v)?'—':(+v).toFixed(1)+'%';
+const cls=v=>v>=0?'up':'dn',avg=a=>a.length?a.reduce((s,x)=>s+x,0)/a.length:0;
+const nowSh=()=>new Date(Date.now()+8*36e5);
+// ---------- 數據 ----------
+function load(url,varName,charset){return new Promise((ok,no)=>{const s=document.createElement('script');let t=setTimeout(()=>end(new Error('逾時')),10000);
+  function end(e){clearTimeout(t);s.remove();const v=window[varName];e?no(e):v===undefined?no(new Error('無數據')):ok(v)}
+  delete window[varName];if(charset)s.charset=charset;s.onload=()=>end();s.onerror=()=>end(new Error('連線失敗'));s.src=url;document.body.appendChild(s)})}
+function loadRaw(url,charset){return new Promise((ok,no)=>{const s=document.createElement('script');const t=setTimeout(()=>end(new Error('逾時')),20000);
+  function end(e){clearTimeout(t);s.remove();e?no(e):ok()}if(charset)s.charset=charset;s.onload=()=>end();s.onerror=()=>end(new Error('連線失敗'));s.src=url;document.body.appendChild(s)})}
+function jsonp(url,cb='callback'){return new Promise((ok,no)=>{const fn='jp'+Date.now()+Math.floor(Math.random()*1e4),s=document.createElement('script');
+  const clean=()=>{clearTimeout(t);delete window[fn];s.remove()},t=setTimeout(()=>{clean();no(new Error('逾時或唔支援回呼'))},10000);
+  window[fn]=d=>{clean();ok(d)};s.onerror=()=>{clean();no(new Error('連線失敗'))};s.src=url+'&'+cb+'='+fn;document.body.appendChild(s)})}
+function parseQ(code,str){const f=str.split('~');if(f.length<50||!(+f[3]>0))return null;
+  return {code,name:f[1],price:+f[3],pct:+f[32],vol:+f[6],amt:+f[37],turn:+f[38],pe:+f[39],pb:+f[46],fcap:+f[44],tcap:+f[45],vr:+f[49],time:f[30]}}
+async function batchQuote(codes){await loadRaw(`https://qt.gtimg.cn/q=${codes.join(',')}&_=${Date.now()}`,'gbk');const out=[];
+  for(const c of codes){const v=window['v_'+c];if(v){const r=parseQ(c,v);if(r)out.push(r);try{delete window['v_'+c]}catch{window['v_'+c]=undefined}}}return out}
+async function oneQuote(code){const r=await batchQuote([code]);if(!r.length)throw new Error('搵唔到呢隻股票');return r[0]}
+const bars=r=>r.map(x=>({t:String(x[0]),o:+x[1],c:+x[2],h:+x[3],l:+x[4],v:+x[5]}));
+async function daily(code){const v='d_'+code,r=await load(`https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?_var=${v}&param=${code},day,,,640,qfq`,v);const d=r.data[code];return bars(d.qfqday||d.day)}
+async function market(){const rows=await Promise.all(['sh000001','sz399001','sz399006'].map(async c=>{const q=await oneIdx(c),k=await daily(c),x=indicators(k);return {pct:q.pct,above:q.price>last(x.ma21),macd:last(x.dif)>last(x.dea)}}));
+  const raw=rows.reduce((s,r)=>s+r.above+r.macd,0),w=Math.min(...rows.map(r=>r.pct)),score=w<=-3?Math.min(raw,2):w<=-1.5?Math.min(raw,4):raw;
+  return {score,state:score>=5?'進攻環境':score>=3?'結構性／震盪':'風險環境'}}
+async function oneIdx(c){const f=(await load(`https://qt.gtimg.cn/q=${c}&_=${Date.now()}`,'v_'+c,'gbk')).split('~');return {price:+f[3],pct:+f[32]}}
+// ---------- ① 初篩 ----------
+function ranges(){const a=[],p=(pre,s,e)=>{for(let i=s;i<=e;i++)a.push(pre+String(i).padStart(6,'0'))};p('sh',600000,605999);p('sh',688000,689099);p('sz',1,3999);p('sz',300000,301999);return a}
+async function scanAll(){
+  const codes=ranges(),B=[];for(let i=0;i<codes.length;i+=400)B.push(codes.slice(i,i+400));const N=B.length;let done=0,fail=0;const rows=[];
+  const worker=async()=>{while(B.length){const b=B.shift();try{rows.push(...await batchQuote(b))}catch{fail++}done++;$('prog').textContent=`掃描中 ${done}/${N}（已搵到 ${rows.length} 隻）`}};
+  await Promise.all([worker(),worker(),worker()]);return {rows,fail,N}}
+function rankPct(vals){const idx=vals.map((v,i)=>[v,i]).sort((a,b)=>a[0]-b[0]),out=Array(vals.length);idx.forEach(([_,i],r)=>out[i]=vals.length>1?r/(vals.length-1):.5);return out}
+function screenRows(rows,o){
+  const ok=rows.filter(r=>!/ST|退/.test(r.name)&&r.pe>0&&r.pe<=o.pe&&r.pb>0&&r.pb<=o.pb&&r.tcap>=o.cap&&r.amt>=o.amt*1e4&&r.pb/r.pe*100>=o.roe);
+  ok.forEach(r=>r.roe=r.pb/r.pe*100);
+  const ep=rankPct(ok.map(r=>1/r.pe)),bp=rankPct(ok.map(r=>1/r.pb)),qr=rankPct(ok.map(r=>r.roe));
+  ok.forEach((r,i)=>{r.value=(ep[i]+bp[i])/2;r.quality=qr[i];r.score=100*(r.value+r.quality)/2});
+  return ok.sort((a,b)=>b.score-a.score)}
+function opts(){const g=id=>+$(id).value;const o={pe:g('f_pe'),pb:g('f_pb'),roe:g('f_roe'),cap:g('f_cap'),amt:g('f_amt'),top:g('f_top')||30};ST.set('s2',o);return o}
+function showList(rows,info){const o=opts(),res=screenRows(rows,o);
+  $('list').innerHTML=`<div class="m">全市場 ${rows.length} 隻有報價；符合條件 ${res.length} 隻。排序＝價值（低PE、低PB）＋質量（ROE估算）各佔一半。${info||''}</div>`+
+  res.slice(0,o.top).map((r,i)=>`<div class="c r" data-c="${r.code}"><b>${i+1}. ${esc(r.name)}</b> ${r.code} <span class="${cls(r.pct)}">${r.price} ${r.pct}%</span> <span class="tag">${r.score.toFixed(0)}分</span>
+  <div class="m">PE ${f2(r.pe)}｜PB ${f2(r.pb)}｜ROE估算 ${r.roe.toFixed(1)}%｜市值 ${r.tcap.toFixed(0)}億｜換手 ${f2(r.turn)}%｜量比 ${f2(r.vr)}</div></div>`).join('')+
+  (res.length?'<div class="m">撳任何一隻，下面會做完整分析。</div>':'<div class="c">冇股票符合，可以放寬條件。</div>')}
+$('scan').onclick=async()=>{$('scan').disabled=true;$('list').innerHTML='';
+  try{const {rows,fail,N}=await scanAll();if(rows.length<500)throw new Error('只攞到 '+rows.length+' 隻，接口可能被限制或網絡唔穩');
+    ST.set('u2',{ts:Date.now(),rows:rows.map(r=>[r.code,r.name,r.price,r.pct,r.vol,r.amt,r.turn,r.pe,r.pb,r.fcap,r.tcap,r.vr,r.time])});
+    $('prog').textContent='掃描完成 '+nowSh().toISOString().slice(11,16);showList(rows,fail?`（${fail}/${N} 批失敗，結果可能唔齊）`:'')}
+  catch(e){$('prog').textContent='掃描失敗：'+e.message}$('scan').disabled=false};
+$('list').onclick=e=>{const c=e.target.closest('[data-c]');if(c){$('one').value=c.dataset.c.slice(2);analyze(c.dataset.c)}};
+// ---------- 分析 ----------
+const toCode=s=>{s=s.trim().toLowerCase();if(/^(sh|sz)\d{6}$/.test(s))return s;if(!/^\d{6}$/.test(s))return null;return(/^[569]/.test(s)?'sh':'sz')+s};
+function flowStats(k,row){const w=k.slice(-20),n=k.length;let mfv=0,vv=0,up=0,dn=0;
+  w.forEach(b=>{const rg=b.h-b.l;mfv+=(rg?((b.c-b.l)-(b.h-b.c))/rg:0)*b.v;vv+=b.v;const a=b.v*b.c;b.c>=b.o?up+=a:dn+=a});
+  const fs=row.fcap*1e8/row.price,to=w.map(b=>b.v*100/fs*100);
+  return {cmf:vv?mfv/vv:0,ratio:dn?up/dn:null,avgTo:avg(to),to5:avg(to.slice(-5)),ret:k[n-1].c/k[n-21].c-1}}
+function healthTo(row){const big=row.fcap>500,t=row.turn;
+  const [a,b,c]=big?[.3,5,10]:[1,10,20];return t<a?['偏冷','m']:t<=b?['健康','ok']:t<=c?['偏高','bad']:['過熱','bad']}
+function healthVr(v){return v<.8?['偏冷（低過0.8）','m']:v<=2.5?['健康（0.8–2.5）','ok']:v<=5?['明顯放量（2.5–5），留意','bad']:['異常放量（>5）','bad']}
+function shortStats(k,marks,cost=.002){const r1=[],r2=[];marks.filter(m=>m.type==='B').forEach(m=>{const i=m.i;if(i+3<k.length){const e=k[i+1].o;r1.push(k[i+2].o/e-1-cost);r2.push(k[i+3].o/e-1-cost)}});
+  const b1=[];for(let i=61;i+2<k.length;i++)b1.push(k[i+2].o/k[i+1].o-1-cost);
+  const s=a=>({n:a.length,win:a.length?a.filter(x=>x>0).length/a.length:0,avg:avg(a),worst:a.length?Math.min(...a):0});return {d1:s(r1),d2:s(r2),base:avg(b1)}}
+function sec(t,h){return `<h3>${t}</h3>${h}`}
+async function analyze(code){
+  code=toCode(code);const d=$('detail');if(!code){d.innerHTML='<div class="c">代碼格式唔啱，例如 600519</div>';return}
+  d.innerHTML='<div class="c">分析緊 '+code+'…</div>';d.scrollIntoView({behavior:'smooth'});
+  try{
+    const [row,k,mk]=await Promise.all([oneQuote(code),daily(code),market()]);
+    if(k.length<90)throw new Error('上市時間太短，數據唔夠分析');
+    const x=indicators(k),rp=riskPlan(k,x,mk.score),bot=botEngine(k,x,code),fl=flowStats(k,row),th=healthTo(row),vr=healthVr(row.vr);
+    const lm=bot&&bot.marks.length?bot.marks[bot.marks.length-1]:null,fresh=!!lm&&lm.i===k.length-1&&lm.type==='B';
+    const cap=+ST.get('cap',0),rk=+ST.get('rp',0)/100,roe=row.pb/row.pe*100;
+    // ③ 資金
+    const flowH=`<div class="c">近20日升跌幅 <b class="${cls(fl.ret)}">${pp(fl.ret*100)}</b>｜量價資金流 CMF ${f2(fl.cmf)} <span class="m">${fl.cmf>.1?'偏流入':fl.cmf<-.1?'偏流出':'大致平衡'}</span><br>
+      上漲日／下跌日成交額比 ${f2(fl.ratio)} <span class="m">${fl.ratio>1.2?'偏多':fl.ratio<.8?'偏空':'接近'}</span><br>
+      量比 ${f2(row.vr)}：<span class="${vr[1]}">${vr[0]}</span><br>
+      今日換手率 ${f2(row.turn)}%：<span class="${th[1]}">${th[0]}</span>｜近20日平均約 ${f2(fl.avgTo)}%，近5日約 ${f2(fl.to5)}%
+      <div class="m">CMF 同成交額比係用K線量價估算，唔係主力資金實數；換手歷史按流通市值回推。判斷範圍係我訂嘅（大市值票換手低啲係正常）。</div></div>`;
+    // ⑤ 風險
+    const rk2=[...rp.why];if(row.pe>40)rk2.push('估值偏高（PE '+f2(row.pe)+'）');if(row.tcap<100)rk2.push('市值細（'+row.tcap.toFixed(0)+'億），股價易大幅波動');
+    if(fl.ret>.3)rk2.push('一個月已升 '+pp(fl.ret*100)+'，追高風險');if(row.turn>15)rk2.push('換手率過熱');if(roe<8)rk2.push('ROE估算偏低');
+    const riskH=`<div class="c"><b>技術同市場風險：${rp.level}</b>（${rp.score}分）<br>${rk2.map(t=>'• '+esc(t)).join('<br>')||'未見明顯風險因素'}
+      <div class="m">大盤：${mk.state}｜ATR ${(rp.atr/row.price*100).toFixed(1)}%（日常波幅）</div>
+      <div class="m"><b>呢頁查唔到嘅事件風險：</b>業績預告同財報、股東減持、限售股解禁、監管問詢或處罰、行業政策變化、外圍市場。落注前要睇公告。</div></div>`;
+    // ⑥ 短線
+    const checks=[['機器人今日有買入確認，或現價喺回踩買區',fresh||rp.inZone],['風險級別唔係「高」',rp.level!=='高'],['近20日量價資金流 CMF>0',fl.cmf>0],['量比喺 0.8–2.5',row.vr>=.8&&row.vr<=2.5],['換手率健康',th[1]==='ok'],['大盤唔係風險環境',mk.score>=3]];
+    const hit=checks.filter(c=>c[1]).length,verdict=hit>=5?'條件較齊（可列入短線觀察）':hit>=3?'條件未齊，觀望':'條件差，避開';
+    const ref=k[k.length-1].c,atr=rp.atr,stop=ref-atr,t1=ref+atr,t2=ref+1.5*atr,ps=position(cap,rk,ref,stop),ss=shortStats(k,bot?bot.marks:[]);
+    const sf=s=>s.n?`${s.n} 次，勝率 ${pc(s.win)}，平均 ${pc(s.avg)}，最差 ${pc(s.worst)}`:'未有樣本';
+    const stH=`<div class="c"><b>短線檢查：${hit}/6 項符合 → ${verdict}</b><br>${checks.map(c=>`<span class="${c[1]?'ok':'bad'}">${c[1]?'✅':'▫️'} ${c[0]}</span>`).join('<br>')}
+      <div style="margin-top:8px"><b>1–2日計劃（假設明日買入，唔係保證）</b><br>參考價 ${f2(ref)}（最新收市）｜開市高過 ${f2(ref+.5*atr)} 就唔追<br>止蝕 ${f2(stop)}（約 −${(atr/ref*100).toFixed(1)}%）｜目標一 ${f2(t1)}｜目標二 ${f2(t2)}｜買入後第2日收市前未達目標就走<br>
+      ${ps?(ps.shares>0?`按你嘅預算：最多 ${ps.shares} 股（約 ${Math.round(ps.cost)} 元），止蝕約虧 ${Math.round(ps.loss)} 元`:'按你嘅風險預算買唔到一手'):'<span class="m">（喺主頁填本金同風險%，會計股數）</span>'}</div>
+      <div style="margin-top:8px"><b>呢隻股過去：機器人買入信號後</b><br>持1日：${sf(ss.d1)}<br>持2日：${sf(ss.d2)}<br><span class="m">任何一日買入持1日平均：${pc(ss.base)}（對照）。已扣0.2%成本；T+1：買入當日唔可以賣，止蝕遇跳空可能成交差過止蝕價。</span></div>
+      <div class="m"><b>冇任何方法保證短線盈利。</b>以上係統計同規則；樣本少（少過30次）嘅成績唔可靠。</div></div>`;
+    d.innerHTML=`<div class="c"><b style="font-size:17px">${esc(row.name)}</b> ${code} <span class="${cls(row.pct)}">${row.price} ${row.pct}%</span><br>
+      <span class="m">PE ${f2(row.pe)}｜PB ${f2(row.pb)}｜ROE估算 ${roe.toFixed(1)}%｜總市值 ${row.tcap.toFixed(0)}億｜行情 ${row.time}</span><br><a href="chart.html?code=${code}">睇K線同機器人買賣點 ›</a></div>`+
+      sec('② 基本盤：財務同現金流',`<div id="fin" class="c"><button id="finb" style="margin:0">載入財報趨勢（實驗）</button><div class="m" style="margin-top:6px">會向東方財富讀近8期營收、淨利、ROE、毛利率、負債率同每股經營現金流。接口我未驗證過，讀唔到會提示。</div></div>`)+
+      sec('③ 資金動向（近一個月）',flowH)+
+      sec('④ 未來發展：行業空間同政策',`<div class="c m">呢部分需要上網睇最新政策、行業報告同公司公告，頁面自己做唔到。想要，喺同 Claude 嘅對話打「<b>深度報告 ${code.slice(2)}</b>」，我會搜最新公開資料，連來源一齊整報告。</div>`)+
+      sec('⑤ 規避風險',riskH)+sec('⑥ 短線 1–2 日',stH);
+    $('finb').onclick=()=>loadFin(code)
+  }catch(e){d.innerHTML='<div class="c">分析失敗：'+esc(e.message)+'</div>'}}
+async function loadFin(code){const box=$('fin');box.innerHTML='讀取中…';
+  try{const sec=code.slice(2)+'.'+code.slice(0,2).toUpperCase();
+    const r=await jsonp(`https://datacenter.eastmoney.com/securities/api/data/v1/get?reportName=RPT_F10_FINANCE_MAINFINADATA&columns=ALL&filter=(SECUCODE%3D%22${sec}%22)&pageNumber=1&pageSize=8&sortTypes=-1&sortColumns=REPORT_DATE&source=HSF10&client=PC`);
+    const rows=((r&&r.result&&r.result.data)||[]).slice().reverse();if(!rows.length)throw new Error('冇返回數據');
+    const n=v=>v==null||v===''||!isFinite(+v)?null:+v,yi=v=>v==null?'—':(v/1e8).toFixed(2);
+    const cc=rows.map(x=>{const a=n(x.MGJYXJJE),b=n(x.EPSJB);return a!=null&&b?a/b:null});
+    box.innerHTML=`<table><tr><th>報告期</th><th>營收(億)</th><th>營收同比</th><th>淨利(億)</th><th>淨利同比</th><th>ROE</th><th>毛利率</th><th>負債率</th><th>現金含量</th></tr>`+
+    rows.map((x,i)=>`<tr><td>${String(x.REPORT_DATE).slice(0,7)}</td><td>${yi(n(x.TOTALOPERATEREVE))}</td><td>${pp(n(x.TOTALOPERATEREVETZ))}</td><td>${yi(n(x.PARENTNETPROFIT))}</td><td>${pp(n(x.PARENTNETPROFITTZ))}</td><td>${pp(n(x.ROEJQ))}</td><td>${pp(n(x.XSMLL))}</td><td>${pp(n(x.ZCFZL))}</td><td>${cc[i]==null?'—':cc[i].toFixed(2)}</td></tr>`).join('')+`</table>`;
+    const L=rows[rows.length-1],good=[],bad=[];
+    if(n(L.PARENTNETPROFITTZ)>0)good.push('最新淨利同比增長');else if(n(L.PARENTNETPROFITTZ)!=null)bad.push('最新淨利同比下降');
+    if(n(L.TOTALOPERATEREVETZ)>0)good.push('最新營收同比增長');else if(n(L.TOTALOPERATEREVETZ)!=null)bad.push('最新營收同比下降');
+    const lc=cc[cc.length-1];if(lc!=null)(lc>=.8?good:bad).push('現金含量（每股經營現金流÷每股收益）'+lc.toFixed(2)+(lc>=.8?'，利潤有現金支持':'，利潤現金支持偏弱'));
+    if(n(L.ZCFZL)>70)bad.push('負債率高過70%');
+    box.innerHTML+=`<div style="margin-top:6px"><span class="ok">${good.map(t=>'✅ '+t).join('<br>')}</span><br><span class="dn">${bad.map(t=>'⚠️ '+t).join('<br>')}</span></div><div class="m">每股經營現金流同每股收益係累計值，同一報告期先可以比較。欄位按東方財富接口，請同財報對一對。</div>`
+  }catch(e){box.innerHTML='<span class="m">財報接口讀唔到（'+esc(e.message)+'）。可以喺對話打「深度報告 '+code.slice(2)+'」，我用公開資料幫你做財務同現金流分析。</span><br><button id="finr" style="margin:6px 0 0">重試</button>';$('finr').onclick=()=>loadFin(code)}}
+$('ana').onclick=()=>analyze($('one').value);
+// 還原設定同緩存
+{const o=ST.get('s2',null);if(o){for(const [k,v] of Object.entries(o))if($('f_'+k))$('f_'+k).value=v}
+ const u=ST.get('u2',null);if(u&&Date.now()-u.ts<15*60e3){const rows=u.rows.map(a=>({code:a[0],name:a[1],price:a[2],pct:a[3],vol:a[4],amt:a[5],turn:a[6],pe:a[7],pb:a[8],fcap:a[9],tcap:a[10],vr:a[11],time:a[12]}));
+  $('prog').textContent='用緊15分鐘內嘅掃描結果';showList(rows)}}
+</script></body></html>
