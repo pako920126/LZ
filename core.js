@@ -45,4 +45,45 @@ function backtest(k,code,cost=0.002){
   return {n:trades.length,win:trades.length?trades.filter(r=>r>0).length/trades.length:0,total:eq-1,dd,open:entry!==null};
 }
 function fullCode(s){s=s.trim().toLowerCase();if(/^(sh|sz)\d{6}$/.test(s))return s;if(!/^\d{6}$/.test(s))return null;return (/^[569]/.test(s)?'sh':'sz')+s}
-if(typeof module!=='undefined')module.exports={indicators,decide,backtest,fullCode,sma,last};
+
+// ===== 風險評估與買點 =====
+function riskPlan(k,x,mktScore){
+  const i=k.length-1;if(i<60)return null;
+  const c=x.c[i],atr=x.atr[i],ma21=x.ma21[i],ma60=x.ma60[i];
+  const hi60=Math.max(...k.slice(i-59).map(b=>b.h)),high20=Math.max(...k.slice(i-20,i).map(b=>b.h));
+  const atrPct=atr/c,d21=(c-ma21)/ma21,dd=1-c/hi60,amt=x.vol20[i]*100*c;
+  let s=0;const why=[],add=(p,t)=>{s+=p;why.push(t)};
+  if(atrPct>.05)add(2,'日波幅大（ATR '+(atrPct*100).toFixed(1)+'%）');else if(atrPct>.03)add(1,'波幅偏大（ATR '+(atrPct*100).toFixed(1)+'%）');
+  if(d21>.15)add(2,'離MA21太遠，追高風險');else if(d21>.08)add(1,'偏離MA21');
+  if(c<ma60)add(2,'喺MA60下，趨勢偏弱');
+  if(x.rsi[i]>75)add(1,'RSI過熱');
+  if(dd>.25)add(1,'離60日高已回落 '+(dd*100).toFixed(0)+'%');
+  if(mktScore<3)add(2,'大盤偏弱');
+  if(amt<5e7)add(2,'成交額細（約 '+(amt/1e8).toFixed(2)+' 億），可能難沽');
+  const level=s<=2?'低':s<=4?'中':'高';
+  const pb={lo:ma21-.5*atr,hi:ma21+.5*atr,entry:ma21,stop:ma21-2*atr,valid:c>ma60&&ma21>ma60};
+  const bo={entry:high20,stop:high20-2*atr};
+  const where=c>=pb.lo&&c<=pb.hi?'現價喺回踩區':c>pb.hi?'現價高過回踩區 '+((c/pb.hi-1)*100).toFixed(1)+'%':'現價低過回踩區 '+((1-c/pb.lo)*100).toFixed(1)+'%';
+  return {score:s,level,why,pb,bo,where,inZone:pb.valid&&c>=pb.lo&&c<=pb.hi,atr};
+}
+// 按風險預算計股數：每筆最多虧本金 rp，單隻最多佔本金 25%，A股100股一手
+function position(cap,rp,entry,stop){
+  const risk=entry-stop;if(!(cap>0&&rp>0&&risk>0))return null;
+  const sh=Math.min(Math.floor(cap*rp/risk/100)*100,Math.floor(cap*.25/entry/100)*100);
+  return {shares:Math.max(sh,0),cost:Math.max(sh,0)*entry,loss:Math.max(sh,0)*risk,widePct:risk/entry};
+}
+// 回踩買區回測：信號收市出，下日開市買；止蝕=買價-2ATR；跌穿MA21-1ATR或持滿20日→下日開市賣
+function backtestPB(k,code,cost=0.002){
+  const x=indicators(k),lim=limitPct(code)-0.005,tr=[];let pos=null,pend=false;
+  const sig=i=>{const c=x.c[i],a=x.atr[i];return i>=60&&c>x.ma60[i]&&x.ma21[i]>x.ma60[i]&&Math.abs(c-x.ma21[i])<=.5*a};
+  for(let i=61;i<k.length;i++){const b=k[i];
+    if(pos&&pend&&b.o/k[i-1].c-1>-lim){tr.push(b.o/pos.e-1-cost);pos=null;pend=false}
+    if(!pos&&sig(i-1)&&b.o/k[i-1].c-1<lim)pos={e:b.o,s:b.o-2*x.atr[i-1],d:0};
+    if(pos){pos.d++;
+      if(pos.d===1){if(b.c<=pos.s)pend=true} // T+1：買入當日唔可以止蝕賣出
+      else if(!pend&&b.l<=pos.s){tr.push(Math.min(b.o,pos.s)/pos.e-1-cost);pos=null}
+      if(pos&&!pend&&(b.c<x.ma21[i]-x.atr[i]||pos.d>=20))pend=true}}
+  let eq=1,pk=1,dd=0;for(const r of tr){eq*=1+r;pk=Math.max(pk,eq);dd=Math.max(dd,1-eq/pk)}
+  return {n:tr.length,win:tr.length?tr.filter(r=>r>0).length/tr.length:0,avg:tr.length?tr.reduce((a,b)=>a+b,0)/tr.length:0,total:eq-1,dd,open:pos!==null};
+}
+if(typeof module!=='undefined')module.exports={riskPlan,position,backtestPB,indicators,decide,backtest,fullCode,sma,last};

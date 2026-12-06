@@ -17,7 +17,11 @@ button{background:#c62f2f;color:#fff;border:0;border-radius:8px;padding:10px 14p
 <h2>自選股</h2>
 <input id="list" placeholder="例如 600519,000001,300750">
 <button id="go">儲存並更新</button><button id="exp">匯出信號紀錄</button>
+<div class="m" style="margin-top:8px">風險預算（只喺你手機計算，唔會上傳）</div>
+<input id="cap" inputmode="numeric" placeholder="本金（元），例如 100000">
+<input id="rp" inputmode="decimal" placeholder="每筆最多虧本金幾多 %，例如 1" style="margin-top:6px">
 <div id="st" class="m"></div>
+<h2>今日掃描</h2><div id="scan" class="c">未更新</div>
 <h2>大盤狀態</h2><div id="mkt" class="c">未更新</div>
 <h2>個股信號</h2><div id="stocks"></div>
 <h2>次日預案</h2><div id="plan" class="c">未更新</div>

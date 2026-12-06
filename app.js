@@ -31,10 +31,33 @@ async function market(){
   const codes=['sh000001','sz399001','sz399006'];
   const rows=await Promise.all(codes.map(async c=>{const q=await quote(c),k=await daily(c),x=indicators(k);
     return {...q,above:q.price>last(x.ma21),macd:last(x.dif)>last(x.dea)}}));
-  const score=rows.reduce((s,r)=>s+r.above+r.macd,0);
+  const raw=rows.reduce((s,r)=>s+r.above+r.macd,0);
+  // 急跌降級：任一指數跌3%或以上當風險；跌1.5%或以上最多當震盪
+  const worst=Math.min(...rows.map(r=>r.pct)),score=worst<=-3?Math.min(raw,2):worst<=-1.5?Math.min(raw,4):raw;
   const state=score>=5?'進攻環境':score>=3?'結構性／震盪':'風險環境';
-  $('mkt').innerHTML=`<div class="tag">${state}（${score}/6）</div>`+rows.map(r=>`<div>${esc(r.name)} <span class="${cls(r.pct)}">${r.price} ${r.pct}%</span> <span class="m">${r.above?'MA21上':'MA21下'}</span></div>`).join('')+'<div class="m">只按三大指數趨勢評分，未計漲跌家數、漲跌停。</div>';
+  $('mkt').innerHTML=`<div class="tag">${state}（${score}/6）</div>`+rows.map(r=>`<div>${esc(r.name)} <span class="${cls(r.pct)}">${r.price} ${r.pct}%</span> <span class="m">${r.above?'MA21上':'MA21下'}</span></div>`).join('')+'<div class="m">按三大指數趨勢評分，急跌會降級；未計漲跌家數、漲跌停。</div>';
   return {state,score};
+}
+// 周K卦象（研究用，唔影響買賣信號）：陽線=陽爻；最新一週=初爻
+const TRI=['111','110','101','100','011','010','001','000']; // 乾兌離震巽坎艮坤（由下至上）
+const GUA=['乾為天,澤天夬,火天大有,雷天大壯,風天小畜,水天需,山天大畜,地天泰','天澤履,兌為澤,火澤睽,雷澤歸妹,風澤中孚,水澤節,山澤損,地澤臨','天火同人,澤火革,離為火,雷火豐,風火家人,水火既濟,山火賁,地火明夷','天雷无妄,澤雷隨,火雷噬嗑,震為雷,風雷益,水雷屯,山雷頤,地雷復','天風姤,澤風大過,火風鼎,雷風恒,巽為風,水風井,山風蠱,地風升','天水訟,澤水困,火水未濟,雷水解,風水渙,坎為水,山水蒙,地水師','天山遯,澤山咸,火山旅,雷山小過,風山漸,水山蹇,艮為山,地山謙','天地否,澤地萃,火地晉,雷地豫,風地觀,水地比,山地剝,坤為地'].map(r=>r.split(','));
+function guaAt(k,i){const b=[0,1,2,3,4,5].map(j=>k[i-j].c>=k[i-j].o?'1':'0').join('');return GUA[TRI.indexOf(b.slice(0,3))][TRI.indexOf(b.slice(3))]}
+const weekId=ms=>Math.floor((ms/864e5+3)/7);
+function closedWeeks(k){const d=new Date(Date.now()+8*36e5),day=d.getUTCDay(),open=day>=1&&(day<5||(day===5&&d.getUTCHours()<15));
+  return open&&weekId(Date.parse(last(k).t))===weekId(d.getTime())?k.slice(0,-1):k}
+function guaStats(k){const name=guaAt(k,k.length-1);
+  const rows=[1,4,8].map(h=>{const hit=[],all=[];for(let i=5;i+h<k.length;i++){const r=k[i+h].c/k[i].c-1;all.push(r);if(guaAt(k,i)===name)hit.push(r)}
+    const f=a=>a.length?`升 ${pc(a.filter(x=>x>0).length/a.length)}，平均 ${pc(a.reduce((s,x)=>s+x,0)/a.length)}`:'無紀錄';
+    return `之後${h}週：同卦 ${hit.length} 次，${f(hit)}｜任何一週 ${f(all)}`});
+  return {name,rows,weeks:k.length}}
+async function weekly(code){
+  const v='w_'+code,r=await load(`https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?_var=${v}&param=${code},week,,,640,qfq`,v);
+  const d=r.data[code];return bars(d.qfqweek||d.week);
+}
+async function guaHtml(code){
+  try{const k=closedWeeks(await weekly(code));if(k.length<20)return '<div class="m">周K太少，唔排卦</div>';const g=guaStats(k);
+    return `<div>周K卦象：${g.name}</div><div class="m">${g.rows.join('<br>')}<br>共 ${g.weeks} 週。研究用；次數少或者同「任何一週」差唔多，即係睇唔出作用。</div>`}
+  catch{return '<div class="m">卦象：周K攞唔到</div>'}
 }
 async function stock(code,mkt,held){
   const q=await quote(code),k=await daily(code),x=indicators(k),i=k.length-1;
@@ -49,13 +72,25 @@ async function stock(code,mkt,held){
   const bt=backtest(k,code),t=q.time;
   if(!old&&tag!=='數據不足'){const log=store.get('log',[]),day=k[i].t;
     if(!log.some(r=>r.day===day&&r.code===code&&r.tag===tag)){log.push({day,time:t,code,tag,price:q.price,market:mkt.state,intraday:trading()});store.set('log',log.slice(-3000))}}
+  const rp0=riskPlan(k,x,mkt.score),pbt=backtestPB(k,code),cap=+store.get('cap',0),rk=+store.get('rp',0)/100;
+  let riskHtml='<div class="m">風險／買點：數據不足</div>';
+  if(rp0){const f=v=>v.toFixed(2),ps=(e,s)=>{const p=position(cap,rk,e,s);return p?(p.shares>0?`建議最多 ${p.shares} 股（約 ${Math.round(p.cost)} 元，止蝕約虧 ${Math.round(p.loss)} 元）`:'按你嘅風險預算買唔到一手'):'（填本金同風險%先計股數）'};
+    riskHtml=`<div style="margin-top:6px"><b>風險：${rp0.level}</b> <span class="m">（${rp0.score}分）${rp0.why.join('、')||'未見明顯風險因素'}</span></div>
+    <div>回踩買區：${rp0.pb.valid?`${f(rp0.pb.lo)}–${f(rp0.pb.hi)}，止蝕 ${f(rp0.pb.stop)}`:'暫無（未企穩MA60上／MA21未高過MA60）'} <span class="m">${rp0.pb.valid?rp0.where:''}</span></div>
+    ${rp0.pb.valid?`<div class="m">${ps(rp0.pb.entry,rp0.pb.stop)}</div>`:''}
+    <div>突破參考：升穿 ${f(rp0.bo.entry)} 並放量，止蝕 ${f(rp0.bo.stop)}</div><div class="m">${ps(rp0.bo.entry,rp0.bo.stop)}</div>
+    <div class="m">回踩買區歷史測試：${pbt.n} 次，勝率 ${pc(pbt.win)}，平均每次 ${pc(pbt.avg)}，累計 ${pc(pbt.total)}，最大回撤 ${pc(pbt.dd)}${pbt.n<30?'。樣本太少，唔可靠':''}</div>
+    <div class="m">止蝕價可能因跳空或跌停無法成交；A股T+1，買入當日唔可以賣。</div>`}
+  const meta={name:q.name,code,tag,risk:rp0?rp0.level:'—',inZone:!!(rp0&&rp0.inZone),old};
   const html=`<div class="c"><b>${esc(q.name)}</b> ${code} <span class="${cls(q.pct)}">${q.price} ${q.pct}%</span>
   <div class="tag">${tag}${trading()?'（盤中，未收市）':''}</div><div>${why.join('、')||'—'}</div><div>${m5}</div>
   <div class="m">MA21 ${last(x.ma21)?.toFixed(2)??'—'}｜上軌 ${last(x.up)?.toFixed(2)??'—'}｜下軌 ${last(x.low)?.toFixed(2)??'—'}｜ATR ${last(x.atr)?.toFixed(2)??'—'}｜RSI ${last(x.rsi).toFixed(0)}｜KDJ ${last(x.K).toFixed(0)}/${last(x.D).toFixed(0)}</div>
   <div class="m">回測（約 ${k.length} 日）：${bt.n} 次，勝率 ${pc(bt.win)}，累計 ${pc(bt.total)}，按平倉計最大回撤 ${pc(bt.dd)}${bt.open?'，另有1筆未平倉未計':''}${bt.n<30?'。樣本太少，唔可靠':''}</div>
+  ${riskHtml}
+  ${await guaHtml(code)}
   <div class="m">行情時間 ${t}</div><label class="m"><input type="checkbox" data-h="${code}" ${held?'checked':''} style="width:auto"> 我持有呢隻</label></div>`;
   const plan=old?`${esc(q.name)}：數據過時，無預案`:`${esc(q.name)}：${tag}。MA21 ${last(x.ma21)?.toFixed(2)}，布林上軌 ${last(x.up)?.toFixed(2)}`;
-  return {html,plan};
+  return {html,plan,meta};
 }
 let busy=false;
 async function refresh(){
@@ -64,14 +99,18 @@ async function refresh(){
     const codes=store.get('codes',[]),holds=store.get('holds',[]);
     const mkt=await market();
     const out=await Promise.all(codes.map(c=>stock(c,mkt,holds.includes(c)).catch(e=>({html:`<div class="c">${c}：攞唔到數據（${esc(e.message)}）</div>`,plan:`${c}：無數據`}))));
+    const rank=m=>m.old?9:m.tag==='強勢買入候選'?0:m.inZone&&m.risk!=='高'?1:m.tag==='風險退出'?5:m.risk==='高'?4:3;
+    const ms=out.map(o=>o.meta).filter(Boolean).sort((p,q)=>rank(p)-rank(q));
+    $('scan').innerHTML=ms.length?ms.map(m=>`<div>${esc(m.name)} ${m.code}：風險${m.risk}｜${m.tag}${m.inZone?'｜喺回踩區':''}</div>`).join('')+'<div class="m">排序只係整理優先次序，唔係叫你買。</div>':'無數據';
     $('stocks').innerHTML=out.map(o=>o.html).join('')||'<div class="m">未加自選股</div>';
     $('plan').innerHTML=`<div>大盤：${mkt.state}</div>`+out.map(o=>`<div>${o.plan}</div>`).join('')+'<div class="m">高開唔追；平開睇15–30分鐘；低開檢查支持位。收市後更新先作準。</div>';
     $('st').textContent='已更新 '+now().slice(8,10)+':'+now().slice(10,12);
-  }catch(e){$('st').textContent='更新失敗：'+e.message+'。唔好用畫面上嘅舊信號。';$('mkt').textContent='無數據';$('stocks').innerHTML='';$('plan').textContent='無數據'}
+  }catch(e){$('st').textContent='更新失敗：'+e.message+'。唔好用畫面上嘅舊信號。';$('mkt').textContent='無數據';$('stocks').innerHTML='';$('scan').textContent='無數據';$('plan').textContent='無數據'}
   busy=false;
 }
 $('list').value=store.get('codes',[]).join(',');
-$('go').onclick=()=>{store.set('codes',[...new Set($('list').value.split(/[,，\s]+/).map(fullCode).filter(Boolean))].slice(0,10));refresh()};
+$('go').onclick=()=>{store.set('codes',[...new Set($('list').value.split(/[,，\s]+/).map(fullCode).filter(Boolean))].slice(0,20));store.set('cap',$('cap').value.replace(/\D/g,''));store.set('rp',$('rp').value.replace(/[^\d.]/g,''));refresh()};
+$('cap').value=store.get('cap','');$('rp').value=store.get('rp','');
 $('stocks').onchange=e=>{const c=e.target.dataset.h;if(!c)return;const h=store.get('holds',[]).filter(x=>x!==c);if(e.target.checked)h.push(c);store.set('holds',h);refresh()};
 $('exp').onclick=()=>{const rows=store.get('log',[]),a=document.createElement('a');
   a.href=URL.createObjectURL(new Blob(['﻿day,time,code,tag,price,market,intraday\n'+rows.map(r=>Object.values(r).join(',')).join('\n')],{type:'text/csv'}));a.download='signals.csv';a.click()};
