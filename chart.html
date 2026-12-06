@@ -1,0 +1,104 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no">
+<title>K線圖</title>
+<style>
+html,body{margin:0;height:100%;background:#000;color:#eee;font:14px -apple-system,sans-serif;overflow:hidden;overscroll-behavior:none}
+body{display:flex;flex-direction:column}
+#hd{padding:8px 12px 2px;display:flex;justify-content:space-between;align-items:baseline}
+#bar{padding:4px 8px;display:flex;gap:6px;align-items:center}
+#bar button{background:#222;color:#bbb;border:0;border-radius:6px;padding:7px 12px;font-size:14px}
+#bar button.on{background:#c62f2f;color:#fff}
+#ep{width:92px;background:#222;color:#eee;border:1px solid #444;border-radius:6px;padding:6px;font-size:14px;margin-left:auto}
+#c{display:block;width:100%;height:0;flex:1;touch-action:none}
+.up{color:#ff5c5c}.dn{color:#3ecf6e}a{color:#999;text-decoration:none}
+</style></head><body>
+<div id="hd"><div><b id="nm">載入中…</b> <span id="pr"></span></div><a href="index.html">返回</a></div>
+<div id="bar"><button data-p="day" class="on">日K</button><button data-p="week">周K</button><button data-p="month">月K</button><input id="ep" title="EXPMA 四個週期" value="5,10,20,60"></div>
+<canvas id="c"></canvas>
+<script src="core.js"></script>
+<script>
+const $=id=>document.getElementById(id);
+const code=(new URLSearchParams(location.search).get('code')||'sh000001').toLowerCase();
+const ST={get:(k,d)=>{try{return localStorage.getItem(k)??d}catch{return d}},set:(k,v)=>{try{localStorage.setItem(k,v)}catch{}}};
+function load(url,varName,charset){return new Promise((ok,no)=>{const s=document.createElement('script');let t=setTimeout(()=>end(new Error('逾時')),8000);
+  function end(e){clearTimeout(t);s.remove();const v=window[varName];e?no(e):v===undefined?no(new Error('無數據')):ok(v)}
+  delete window[varName];if(charset)s.charset=charset;s.onload=()=>end();s.onerror=()=>end(new Error('連線失敗'));s.src=url;document.body.appendChild(s)})}
+const bars=r=>r.map(x=>({t:String(x[0]),o:+x[1],c:+x[2],h:+x[3],l:+x[4],v:+x[5]}));
+let period='day',K=[],X=null,cur=null;const view={n:60,end:0};
+const f=v=>v==null||isNaN(v)?'—':v.toFixed(2),vf=v=>v>=1e4?(v/1e4).toFixed(1)+'萬':String(Math.round(v));
+const params=()=>{const p=$('ep').value.split(/[,，\s]+/).map(Number).filter(n=>n>=2&&n<=250).slice(0,4);return p.length?p:[5,10,20,60]};
+function calc(){
+  const x=indicators(K);x.hist=x.dif.map((d,i)=>2*(d-x.dea[i]));x.J=x.K.map((k,i)=>3*k-2*x.D[i]);
+  x.ex=params().map(n=>ema(x.c,n));
+  // 九轉：連續收市價同4日前比較，1至9
+  x.td=K.map(()=>0);let b=0,s=0;
+  for(let i=4;i<K.length;i++){if(K[i].c<K[i-4].c){b++;s=0}else if(K[i].c>K[i-4].c){s++;b=0}else{b=0;s=0}
+    if(b>9)b=1;if(s>9)s=1;x.td[i]=b?-b:s}
+  X=x}
+async function getK(){
+  const r=await load(`https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?_var=k_${period}&param=${code},${period},,,640,qfq`,'k_'+period);
+  const d=r.data[code];K=bars(d['qfq'+period]||d[period]);calc();view.end=K.length;cur=null;draw()}
+async function head(){try{const f2=(await load(`https://qt.gtimg.cn/q=${code}&_=${Date.now()}`,'v_'+code,'gbk')).split('~');
+  $('nm').textContent=f2[1]+' '+code;$('pr').innerHTML=`<span class="${+f2[32]>=0?'up':'dn'}">${f2[3]}　${f2[32]}%</span>`}catch{$('nm').textContent=code}}
+const COL=['#ff9a3c','#3ecf6e','#5b8cff','#dddddd'],UP='#ff5c5c',DN='#3ecf6e';
+function draw(){
+  const cv=$('c'),dpr=devicePixelRatio||1,W=cv.clientWidth,H=cv.clientHeight;cv.width=W*dpr;cv.height=H*dpr;
+  const g=cv.getContext('2d');g.scale(dpr,dpr);g.font='11px -apple-system,sans-serif';g.textBaseline='middle';
+  if(!K.length||!X)return;
+  const n=Math.max(15,Math.min(220,Math.round(view.n))),end=Math.min(K.length,Math.max(Math.min(n,K.length),Math.round(view.end)));view.end=end;
+  const s=Math.max(0,end-n),ks=K.slice(s,end),R=50,cw=(W-R)/n,Xp=i=>(i-s)*cw+cw/2,ci=cur==null?end-1:cur;
+  const P=[[0,.5],[.5,.13],[.63,.185],[.815,.185]].map(([a,b])=>({t:H*a,h:H*b}));
+  const pane=(p,lo,hi)=>({y:v=>p.t+17+(hi-v)/(hi-lo||1)*(p.h-21),lo,hi});
+  g.strokeStyle='#222';P.forEach(p=>{g.beginPath();g.moveTo(0,p.t);g.lineTo(W,p.t);g.stroke()});
+  const hdr=(p,parts)=>{let xx=6;parts.forEach(([t,c])=>{g.fillStyle=c||'#aaa';g.fillText(t,xx,p.t+9);xx+=g.measureText(t).width+8})};
+  const clip=p=>{g.save();g.beginPath();g.rect(0,p.t+14,W-R,p.h-14);g.clip()};
+  const line=(arr,y,col)=>{g.strokeStyle=col;g.lineWidth=1.2;g.beginPath();let on=false;for(let i=s;i<end;i++){const v=arr[i];if(v==null||isNaN(v)){on=false;continue}on?g.lineTo(Xp(i),y(v)):g.moveTo(Xp(i),y(v));on=true}g.stroke()};
+  // 主圖
+  let hi=Math.max(...ks.map(b=>b.h)),lo=Math.min(...ks.map(b=>b.l));const mg=(hi-lo)*.12;const M=pane(P[0],lo-mg,hi+mg);
+  g.fillStyle='#555';for(let i=1;i<4;i++){const v=M.lo+(M.hi-M.lo)*i/4;g.strokeStyle='#161616';g.beginPath();g.moveTo(0,M.y(v));g.lineTo(W-R,M.y(v));g.stroke();g.fillText(v.toFixed(2),W-R+3,M.y(v))}
+  clip(P[0]);
+  ks.forEach((b,j)=>{const i=s+j,up=b.c>=b.o,col=up?UP:DN,x=Xp(i);g.strokeStyle=col;g.fillStyle=col;g.lineWidth=1;
+    g.beginPath();g.moveTo(x,M.y(b.h));g.lineTo(x,M.y(b.l));g.stroke();
+    const t=M.y(Math.max(b.o,b.c)),h=Math.max(1,Math.abs(M.y(b.o)-M.y(b.c))),w=Math.max(1,cw*.66);
+    up?g.strokeRect(x-w/2,t,w,h):g.fillRect(x-w/2,t,w,h)});
+  X.ex.forEach((a,i)=>line(a,M.y,COL[i]));
+  if(cw>=4)ks.forEach((b,j)=>{const i=s+j,t=X.td[i];if(!t)return;const nn=Math.abs(t),x=Xp(i),buy=t<0,y=buy?M.y(b.l)+9:M.y(b.h)-9;
+    g.fillStyle=nn===9?'#d62d2d':buy?'#8a5a2b':'#2b6a3f';const w=Math.min(cw*.95,13);g.fillRect(x-w/2,y-6,w,12);g.fillStyle='#fff';g.textAlign='center';g.font=(cw<8?'9px':'11px')+' -apple-system,sans-serif';g.fillText(nn,x,y);g.font='11px -apple-system,sans-serif';g.textAlign='left'});
+  g.restore();
+  const bi=ks.findIndex(b=>b.h===hi)+s,li=ks.findIndex(b=>b.l===lo)+s;g.fillStyle='#ccc';
+  const mark=(i,v,txt)=>{const x=Xp(i),left=x<(W-R)/2;g.textAlign=left?'left':'right';g.fillText(left?'←'+txt:txt+'→',x+(left?3:-3),M.y(v));g.textAlign='left'};
+  mark(bi,hi,hi.toFixed(2));mark(li,lo,lo.toFixed(2));
+  hdr(P[0],[[period==='day'?'EXPMA':period==='week'?'EXPMA(周)':'EXPMA(月)','#aaa'],...X.ex.map((a,i)=>[`${params()[i]}:${f(a[ci])}`,COL[i]])]);
+  // 成交量
+  const vmax=Math.max(...ks.map(b=>b.v))||1,V=pane(P[1],0,vmax*1.1);clip(P[1]);
+  ks.forEach((b,j)=>{const i=s+j,up=b.c>=b.o;g.strokeStyle=g.fillStyle=up?UP:DN;const w=Math.max(1,cw*.66),t=V.y(b.v),h=V.y(0)-t;up?g.strokeRect(Xp(i)-w/2,t,w,h):g.fillRect(Xp(i)-w/2,t,w,h)});g.restore();
+  hdr(P[1],[['成交量(手)'],[vf(K[ci].v),'#ffc94d']]);
+  // MACD
+  const mm=Math.max(...ks.map((_,j)=>Math.max(Math.abs(X.hist[s+j]),Math.abs(X.dif[s+j]),Math.abs(X.dea[s+j]))))||1,D=pane(P[2],-mm*1.1,mm*1.1);clip(P[2]);
+  g.strokeStyle='#222';g.beginPath();g.moveTo(0,D.y(0));g.lineTo(W-R,D.y(0));g.stroke();
+  ks.forEach((_,j)=>{const i=s+j,h=X.hist[i];g.strokeStyle=h>=0?UP:DN;g.lineWidth=Math.max(1,cw*.4);g.beginPath();g.moveTo(Xp(i),D.y(0));g.lineTo(Xp(i),D.y(h));g.stroke()});
+  line(X.dif,D.y,'#ddd');line(X.dea,D.y,'#5b8cff');g.restore();
+  hdr(P[2],[['MACD(12,26,9)'],['MACD:'+f(X.hist[ci]),X.hist[ci]>=0?UP:DN],['DIF:'+f(X.dif[ci]),'#ddd'],['DEA:'+f(X.dea[ci]),'#5b8cff']]);
+  // KDJ
+  const kv=ks.flatMap((_,j)=>[X.K[s+j],X.D[s+j],X.J[s+j]]),Q=pane(P[3],Math.min(0,...kv)-5,Math.max(100,...kv)+5);clip(P[3]);
+  line(X.K,Q.y,'#ff9a3c');line(X.D,Q.y,'#e86bd0');line(X.J,Q.y,'#ddd');g.restore();
+  hdr(P[3],[['KDJ(9,3,3)'],['K:'+f(X.K[ci]),'#ff9a3c'],['D:'+f(X.D[ci]),'#e86bd0'],['J:'+f(X.J[ci]),'#ddd']]);
+  // 游標
+  if(cur!=null){const x=Xp(cur);g.strokeStyle='#888';g.setLineDash([3,3]);g.beginPath();g.moveTo(x,0);g.lineTo(x,H);g.stroke();g.setLineDash([]);
+    const b=K[cur];g.fillStyle='#111';g.fillRect(6,H*.5-50,150,48);g.fillStyle='#ddd';g.fillText(b.t.slice(0,10),10,H*.5-40);
+    g.fillText(`開 ${f(b.o)}  收 ${f(b.c)}`,10,H*.5-26);g.fillText(`高 ${f(b.h)}  低 ${f(b.l)}`,10,H*.5-12)}
+}
+// 拖動、縮放、點擊
+const ptr=new Map();let moved=0,pinch=null;const cv=$('c');
+cv.onpointerdown=e=>{cv.setPointerCapture(e.pointerId);ptr.set(e.pointerId,{x:e.clientX});moved=0;if(ptr.size===2){const [a,b]=[...ptr.values()];pinch={d:Math.abs(a.x-b.x)||1,n:view.n}}};
+cv.onpointermove=e=>{const p=ptr.get(e.pointerId);if(!p)return;
+  if(ptr.size===2){p.x=e.clientX;const [a,b]=[...ptr.values()],d=Math.abs(a.x-b.x);if(pinch&&d>10)view.n=pinch.n*pinch.d/d;moved=99;draw();return}
+  const dx=e.clientX-p.x;p.x=e.clientX;moved+=Math.abs(dx);if(moved>6){view.end-=dx/((cv.clientWidth-50)/view.n);draw()}};
+cv.onpointerup=cv.onpointercancel=e=>{if(ptr.size===1&&moved<=6&&K.length){const n=Math.round(view.n),s=Math.max(0,Math.round(view.end)-n),i=s+Math.floor(e.offsetX/((cv.clientWidth-50)/n));
+  cur=(i<0||i>=K.length||i===cur)?null:i;draw()}ptr.delete(e.pointerId);pinch=null};
+cv.onwheel=e=>{e.preventDefault();view.n*=e.deltaY>0?1.1:.9;draw()};
+document.querySelectorAll('#bar button').forEach(b=>b.onclick=()=>{document.querySelectorAll('#bar button').forEach(x=>x.classList.remove('on'));b.classList.add('on');period=b.dataset.p;getK().catch(e=>$('nm').textContent='攞唔到數據：'+e.message)});
+$('ep').value=ST.get('ep','5,10,20,60');$('ep').onchange=()=>{ST.set('ep',$('ep').value);calc();draw()};
+window.onresize=draw;head();getK().catch(e=>$('nm').textContent='攞唔到數據：'+e.message);
+</script></body></html>

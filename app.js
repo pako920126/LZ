@@ -88,6 +88,7 @@ async function stock(code,mkt,held){
   <div class="m">MA21 ${last(x.ma21)?.toFixed(2)??'—'}｜上軌 ${last(x.up)?.toFixed(2)??'—'}｜下軌 ${last(x.low)?.toFixed(2)??'—'}｜ATR ${last(x.atr)?.toFixed(2)??'—'}｜RSI ${last(x.rsi).toFixed(0)}｜KDJ ${last(x.K).toFixed(0)}/${last(x.D).toFixed(0)}</div>
   <div class="m">回測（約 ${k.length} 日）：${bt.n} 次，勝率 ${pc(bt.win)}，累計 ${pc(bt.total)}，按平倉計最大回撤 ${pc(bt.dd)}${bt.open?'，另有1筆未平倉未計':''}${bt.n<30?'。樣本太少，唔可靠':''}</div>
   <canvas data-k="${code}" style="width:100%;height:240px;margin-top:8px"></canvas>
+  <div style="margin-top:4px"><a href="chart.html?code=${code}" style="color:#ffc94d">放大睇完整K線（EXPMA、九轉、MACD、KDJ）›</a></div>
   ${riskHtml}
   ${await guaHtml(code)}
   <div class="m">行情時間 ${t}</div><label class="m"><input type="checkbox" data-h="${code}" ${held?'checked':''} style="width:auto"> 我持有呢隻</label></div>`;
