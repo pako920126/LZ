@@ -41,7 +41,7 @@ function render(R){
  if(R.tradeDate!==today)h+=`<div class="w">⚠ 報告唔係今日嘅（今日 ${today}），可能係假日、未更新或者任務失敗。</div>`;
  const S=R.status||{};h+=`<div class="m">狀態：掃描 ${E(S.scan)}｜復盤 ${E(S.review)}｜行業 ${E(S.sector)}｜財務 ${E(S.fin)}｜AI ${E(S.ai)}${S.aiSearchError?`｜搜尋失敗：${E(S.aiSearchError)}`:''}</div>`;
  const M=R.market,B=M.breadth;
- h+=`<h2>市場環境</h2><div class="c"><b>${E(M.state)}</b>（${M.score}/8）${M.idx.map(i=>`<div class="row"><span>${E(i.n)}</span><span class="${cl(i.pct)}">${i.price} (${sg(i.pct)})</span><span class="m">${i.above?'MA21上':'MA21下'}・MACD${i.macd?'強':'弱'}</span></div>`).join('')}
+ h+=`<h2>市場環境</h2><div class="c"><b>${E(M.state)}</b>（${M.score}/8）${M.idx.map(i=>`<div class="row"><span><a href="chart.html?code=${({上證:'sh000001',深成:'sz399001',創業板:'sz399006'})[i.n]||'sh000001'}">${E(i.n)} ›</a></span><span class="${cl(i.pct)}">${i.price} (${sg(i.pct)})</span><span class="m">${i.above?'MA21上':'MA21下'}・MACD${i.macd?'強':'弱'}</span></div>`).join('')}
  <div class="m">${B.n} 隻：升 ${B.up}／跌 ${B.dn}，漲停 ${B.lu}／跌停 ${B.ld}，成交額約 ${B.amt} 億，中位數漲跌 ${B.med}%${M.why&&M.why.length?'<br>'+E(M.why.join('；')):''}</div></div>`;
  h+=`<h2>AI 報告</h2><div class="c">`;
  if(R.ai){h+=md(R.ai.text);h+=`<div class="m">模型：${E(R.ai.model)}${R.ai.search?'（有搜尋）':'（冇搜尋，唔含新聞）'}</div>`;
