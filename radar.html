@@ -1,0 +1,141 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>獵莊 3.0 市場雷達</title>
+<style>
+body{margin:0 auto;max-width:680px;padding:16px;background:#111;color:#eee;font:15px/1.55 -apple-system,sans-serif}
+h1{font-size:20px;margin:0}h2{font-size:16px;margin:22px 0 8px}h3{font-size:15px;margin:14px 0 4px;color:#ffc94d}
+.c{background:#1e1e1e;border-radius:10px;padding:12px;margin:8px 0}.r{cursor:pointer}
+.m{color:#999;font-size:13px}.up{color:#ff5c5c}.dn{color:#3ecf6e}.tag{font-weight:700;color:#ffc94d}.ok{color:#ff9a3c}.bad{color:#8a8a8a}
+input{background:#222;color:#eee;border:1px solid #444;border-radius:8px;padding:9px;width:100%;box-sizing:border-box;font-size:16px}
+button{background:#c62f2f;color:#fff;border:0;border-radius:8px;padding:10px 14px;margin:8px 8px 0 0;font-size:15px}
+a{color:#ffc94d;text-decoration:none}table{border-collapse:collapse;width:100%;font-size:12.5px}td,th{border-bottom:1px solid #333;padding:4px 6px 4px 0;text-align:right;white-space:nowrap}th:first-child,td:first-child{text-align:left}
+</style></head><body>
+<a href="index.html" class="m">‹ 返回獵莊</a>
+<h1>獵莊 3.0 · 市場雷達</h1>
+<div class="m">全部係規則同歷史統計，唔係投資建議，亦冇任何保證盈利。</div>
+<button id="scan">掃描全市場</button><span id="prog" class="m"></span>
+
+<h2>① 市場環境</h2><div id="env" class="c m">未掃描</div>
+<h2>② 行業變化（實驗）</h2><button id="secb" style="margin-top:0">讀取行業板塊</button><div id="sec"></div>
+<h2>③ 異常信號掃描</h2><div id="anom" class="c m">未掃描</div>
+
+<h2>分析指定股票（⑦ 異常波動、⑧ 相似場景、④ 驗證）</h2>
+<input id="one" placeholder="股票代碼，例如 600519"><button id="ana">分析</button>
+<div id="detail"></div>
+
+<h2>④ 多股歷史驗證</h2>
+<div class="m">用上面異常名單頭20隻，統計過去「放量大升／放量大跌」之後嘅實際表現（約20次請求）。</div>
+<button id="poolb">開始驗證</button><div id="pool"></div>
+
+<h2>⑨ 自動復盤</h2>
+<div class="m">每次掃描後，喺 15:00 收市後嘅結果會自動記低；之後撳「更新復盤」，對返真實走勢。</div>
+<button id="revb">更新復盤</button><div id="rev"></div>
+
+<h2>⑤ 新聞　⑥ 財務　⑩ AI</h2>
+<div class="c m">呢三步要新聞搜尋同大模型，網頁自己做唔到：<br>• 新聞、財報、AI 決策報告 → 用 GitHub 項目 <a href="https://github.com/ZhuLinsen/daily_stock_analysis">daily_stock_analysis</a>，每日自動運行同推送<br>• 單隻股票深度報告 → 同 Claude 傾，打「深度報告 代碼」<br>獵莊 2.0 選股頁亦有財報趨勢（實驗）。</div>
+
+<script src="core.js"></script><script src="data.js"></script>
+<script>
+const lim=c=>/^(sz30|sh68)/.test(c)?20:10;
+const median=a=>{if(!a.length)return 0;const s=[...a].sort((x,y)=>x-y),m=s.length>>1;return s.length%2?s[m]:(s[m-1]+s[m])/2};
+const stat=a=>({n:a.length,win:a.length?a.filter(v=>v>0).length/a.length:0,avg:avg(a),med:median(a),worst:a.length?Math.min(...a):0});
+const sf=s=>s.n?`${s.n}次｜勝率 ${pc(s.win)}｜平均 ${pc(s.avg)}｜中位 ${pc(s.med)}｜最差 ${pc(s.worst)}`:'未有樣本';
+const H=[1,2,3,5],fwd=(k,i,h,cost=.002)=>i+1+h<k.length?k[i+1+h].o/k[i+1].o-1-cost:null; // 信號收市後出，下一日開市買，持h日後開市賣
+let U=[],ANOM=[];
+// ---------- ① 市場環境 ----------
+function breadth(rows){const ok=rows.filter(r=>!/ST|退/.test(r.name));return {n:rows.length,up:rows.filter(r=>r.pct>0).length,dn:rows.filter(r=>r.pct<0).length,
+  lu:ok.filter(r=>r.pct>=lim(r.code)-.15).length,ld:ok.filter(r=>r.pct<=-(lim(r.code)-.15)).length,amt:rows.reduce((s,r)=>s+r.amt,0)/1e4,med:median(rows.map(r=>r.pct))}}
+async function renderEnv(rows){const b=breadth(rows);let mk=null;try{mk=await market()}catch{}
+  let score=mk?mk.score:3;const why=[];const ar=b.up/((b.up+b.dn)||1);
+  if(ar>.6){score++;why.push('上漲家數佔 '+pc(ar)+'，賺錢效應好')}else if(ar<.4){score--;why.push('上漲家數只佔 '+pc(ar)+'，賺錢效應差')}
+  if(b.ld>=30){score--;why.push('跌停 '+b.ld+' 隻偏多')}
+  if(b.lu>=30&&b.lu>=2*Math.max(b.ld,1)){score++;why.push('漲停 '+b.lu+' 隻，短線情緒活躍')}
+  const state=score>=6?'進攻環境':score>=4?'結構性行情':score>=3?'震盪環境':'風險環境';
+  $('env').className='c';$('env').innerHTML=`<div class="tag" style="font-size:17px">${state}</div>
+   ${mk?mk.rows.map(r=>`<div>${r.n} <span class="${cls(r.pct)}">${r.pct}%</span> <span class="m">${r.above?'MA21上':'MA21下'}｜MACD${r.macd?'偏強':'偏弱'}</span></div>`).join(''):'<div class="m">指數數據攞唔到</div>'}
+   <div class="m">上漲 ${b.up}／下跌 ${b.dn}｜漲停 ${b.lu}／跌停 ${b.ld}｜個股漲跌幅中位數 ${f2(b.med)}%<br>掃描範圍全市場成交額約 ${b.amt.toFixed(0)} 億（唔含北交所；盤中係累計）</div>
+   <div>${why.map(t=>'• '+esc(t)).join('<br>')||'<span class="m">家數同漲跌停冇明顯偏向</span>'}</div>
+   <div class="m">評分＝指數趨勢（含急跌降級）＋家數＋漲跌停；規則係我訂嘅，未回測。環境偏弱時，異常信號嘅可靠度要打折。</div>`;return {state,score}}
+// ---------- ② 行業（實驗：東方財富） ----------
+$('secb').onclick=async()=>{const box=$('sec');box.innerHTML='<div class="c m">讀取中…</div>';
+  try{const r=await jsonp('https://push2.eastmoney.com/api/qt/clist/get?pn=1&pz=100&po=1&np=1&fltt=2&invt=2&fid=f3&fs=m:90+t:2&fields=f12,f14,f3,f62,f104,f105,f128','cb');
+    let d=(r&&r.data&&r.data.diff)||[];if(!Array.isArray(d))d=Object.values(d);if(!d.length)throw new Error('冇返回數據');
+    d=d.filter(x=>x.f14).sort((a,b)=>b.f3-a.f3);const day=nowSh().toISOString().slice(0,10),h=ST.get('sech',{});h[day]=d.slice(0,15).map(x=>x.f12);
+    const days=Object.keys(h).sort();days.slice(0,-10).forEach(k=>delete h[k]);ST.set('sech',h);
+    const prev=days.filter(k=>k<day).reverse(),streak=c=>{let n=0;for(const k of prev){if(h[k].includes(c))n++;else break}return n};
+    const row=x=>`<tr><td>${esc(x.f14)}</td><td class="${cls(x.f3)}">${f2(x.f3)}%</td><td>${x.f62==null?'—':(x.f62/1e8).toFixed(1)+'億'}</td><td>${x.f104??'—'}/${x.f105??'—'}</td><td>${streak(x.f12)?'連續 '+(streak(x.f12)+1)+' 日靠前':'—'}</td></tr>`;
+    box.innerHTML=`<div class="c"><b>漲幅頭8</b><table><tr><th>行業</th><th>漲跌</th><th>主力淨流入</th><th>升/跌家數</th><th>持續性</th></tr>${d.slice(0,8).map(row).join('')}</table>
+    <b>跌幅頭5</b><table>${d.slice(-5).reverse().map(row).join('')}</table>
+    <div class="m">板塊接口我未驗證；「持續性」要你每日開呢頁先會累積（只記入近10日）。主力淨流入係網站估算。</div></div>`}
+  catch(e){box.innerHTML='<div class="c m">行業接口讀唔到（'+esc(e.message)+'）。可以叫 Claude 上網做行業輪動報告。</div>'}};
+// ---------- ③ 異常掃描 ----------
+function anomalies(rows){const ok=rows.filter(r=>!/ST|退/.test(r.name)&&r.amt>=1e4&&r.tcap>=30),tp=rankPct(ok.map(r=>r.turn));
+  ok.forEach((r,i)=>{let s=0;const t=[];if(r.vr>=2.5){s+=2;t.push('量比'+r.vr.toFixed(1))}if(r.vr>=4)s++;if(tp[i]>=.97){s++;t.push('換手率全市場前3%')}
+    if(r.pct>=5){s++;t.push('大升')}else if(r.pct<=-5){s++;t.push('大跌')}if(r.vr>=2.5&&r.pct>=3)t.push('放量上漲');if(r.vr>=2.5&&r.pct<=-3)t.push('放量下跌');r.as=s;r.tags=t});
+  return ok.filter(r=>r.as>=3).sort((a,b)=>b.as-a.as||b.vr-a.vr)}
+function showAnom(rows){ANOM=anomalies(rows);$('anom').className='';
+  $('anom').innerHTML=`<div class="m">全市場 ${rows.length} 隻；異常 ${ANOM.length} 隻（量比、換手、大升大跌評分≥3，已剔除ST同成交額細嘅）。</div>`+
+  ANOM.slice(0,30).map((r,i)=>`<div class="c r" data-c="${r.code}"><b>${i+1}. ${esc(r.name)}</b> ${r.code} <span class="${cls(r.pct)}">${r.price} ${r.pct}%</span> <span class="tag">${r.as}分</span>
+  <div class="m">${r.tags.join('｜')}｜換手 ${f2(r.turn)}%｜成交 ${(r.amt/1e4).toFixed(1)}億</div></div>`).join('')+'<div class="m">異常唔等於會升，大升同大跌都算異常。撳一隻睇詳細分析。</div>'}
+$('anom').onclick=e=>{const c=e.target.closest('[data-c]');if(c){$('one').value=c.dataset.c.slice(2);analyze(c.dataset.c)}};
+// ---------- ⑨ 記錄（收市後先記） ----------
+function logAnom(rows){const t=rows.reduce((m,r)=>r.time>m?r.time:m,'');if(t.slice(8,12)<'1500')return '（未收市，今次唔記入復盤）';
+  const d=t.slice(0,8),log=ST.get('rlog',[]);let add=0;ANOM.slice(0,15).forEach(r=>{if(!log.some(x=>x.d===d&&x.code===r.code)){log.push({d,code:r.code,name:r.name,tags:r.tags,price:r.price});add++}});
+  ST.set('rlog',log.slice(-600));return `（已記錄 ${add} 隻入復盤）`}
+// ---------- 掃描 ----------
+async function runScan(){$('scan').disabled=true;
+  try{const {rows,fail,N}=await scanAll((d,n,c)=>$('prog').textContent=`掃描中 ${d}/${n}（${c} 隻）`);if(rows.length<500)throw new Error('只攞到 '+rows.length+' 隻，接口可能被限制');
+    saveU(rows);U=rows;await finish(rows,fail?`（${fail}/${N} 批失敗）`:'')}catch(e){$('prog').textContent='掃描失敗：'+e.message}$('scan').disabled=false}
+async function finish(rows,note){await renderEnv(rows);showAnom(rows);$('prog').textContent='完成 '+nowSh().toISOString().slice(11,16)+' '+(note||'')+logAnom(rows)}
+$('scan').onclick=runScan;
+// ---------- ⑦ ⑧ ④ 單隻分析 ----------
+const zs=(a,i,w)=>{const s=a.slice(i-w,i),m=avg(s),sd=Math.sqrt(avg(s.map(v=>(v-m)**2)))||1;return (a[i]-m)/sd};
+const feat=(k,x,i)=>{const c=k[i].c;return [c/k[i-5].c-1,c/k[i-20].c-1,k[i].v/x.vol20[i-1],x.rsi[i]/100,(c-x.ma21[i])/x.atr[i],x.atr[i]/c]};
+const typeAt=(k,x,i)=>{const r=k[i].c/k[i-1].c-1,v=k[i].v/x.vol20[i-1];return v>=2&&r>=.03?'up':v>=2&&r<=-.03?'down':null};
+const TN={up:'放量大升（量≥20日均量2倍，升≥3%）',down:'放量大跌（量≥20日均量2倍，跌≥3%）'};
+function similar(k,x){const n=k.length,R=[];for(let i=25;i<n;i++)R.push({i,f:feat(k,x,i)});
+  const m=R[0].f.map((_,j)=>avg(R.map(r=>r.f[j]))),s=R[0].f.map((_,j)=>Math.sqrt(avg(R.map(r=>(r.f[j]-m[j])**2)))||1),cur=R[R.length-1],cand=R.filter(r=>r.i<=n-8);
+  const near=cand.map(r=>({i:r.i,d:Math.sqrt(r.f.reduce((a,v,j)=>a+((v-cur.f[j])/s[j])**2,0))})).sort((a,b)=>a.d-b.d),pick=[];
+  for(const o of near){if(pick.length>=20)break;if(pick.every(p=>Math.abs(p.i-o.i)>=3))pick.push(o)}
+  return {pick,res:H.map(h=>({h,sim:stat(pick.map(o=>fwd(k,o.i,h)).filter(v=>v!=null)),all:stat(cand.map(r=>fwd(k,r.i,h)).filter(v=>v!=null))})),dates:pick.slice(0,5).map(o=>k[o.i].t.slice(0,10))}}
+async function analyze(code){code=toCode(code);const d=$('detail');if(!code){d.innerHTML='<div class="c">代碼格式唔啱</div>';return}
+  d.innerHTML='<div class="c">分析緊…</div>';d.scrollIntoView({behavior:'smooth'});
+  try{const [row,k]=await Promise.all([oneQuote(code),daily(code)]);if(k.length<120)throw new Error('上市時間太短');
+    const x=indicators(k),n=k.length,i=n-1,b=k[i],ret=b.c/k[i-1].c-1,vz=zs(k.map(v=>v.v),i,60),vr=b.v/x.vol20[i-1],rg=(b.h-b.l)/x.atr[i],gap=b.o/k[i-1].c-1,r5=b.c/k[i-5].c-1,pos=(b.c-b.l)/((b.h-b.l)||1);
+    const fl=[];if(vz>=2)fl.push(`成交量異常：${vr.toFixed(1)} 倍20日均量（z=${vz.toFixed(1)}）`);if(rg>=2)fl.push(`波幅異常：當日振幅達 ATR 嘅 ${rg.toFixed(1)} 倍`);
+    if(Math.abs(gap)>=.03)fl.push(`跳空 ${pp(gap*100)}`);if(r5>=.15)fl.push(`短期急升：5日 ${pp(r5*100)}`);if(r5<=-.15)fl.push(`短期急跌：5日 ${pp(r5*100)}`);
+    if(vz>=2&&pos<.3)fl.push('放量但收市靠近全日低位（賣壓重）');if(vz>=2&&pos>.8&&ret>0)fl.push('放量並收近全日高位（買盤強）');
+    const ty=typeAt(k,x,i),base=H.map(h=>stat(Array.from({length:n-60},(_,q)=>fwd(k,q+55,h)).filter(v=>v!=null)));
+    let vh='<div class="m">今日唔屬於「放量大升／放量大跌」，呢隻股冇可比較嘅同類信號。</div>';
+    if(ty){const M=[];for(let q=25;q<=n-8;q++)if(typeAt(k,x,q)===ty)M.push(q);
+      vh=`<b>今日屬：${TN[ty]}</b><br>呢隻股過去出現 ${M.length} 次，之後表現：<table><tr><th>持有</th><th>同類信號後</th><th>任何一日</th></tr>${H.map((h,j)=>`<tr><td>${h}日</td><td>${sf(stat(M.map(q=>fwd(k,q,h)).filter(v=>v!=null)))}</td><td>${pc(base[j].avg)}</td></tr>`).join('')}</table>`}
+    const sm=similar(k,x);
+    d.innerHTML=`<div class="c"><b style="font-size:17px">${esc(row.name)}</b> ${code} <span class="${cls(row.pct)}">${row.price} ${row.pct}%</span><br><span class="m">量比 ${f2(row.vr)}｜換手 ${f2(row.turn)}%｜行情 ${row.time}</span><br><a href="chart.html?code=${code}">睇K線同機器人 ›</a></div>
+     <h3>⑦ 異常波動識別</h3><div class="c">${fl.length?fl.map(t=>'⚠️ '+esc(t)).join('<br>'):'<span class="m">未見明顯異常（成交量、波幅、跳空、短期升跌都喺正常範圍）</span>'}<div class="m">以過去60日作基準；異常唔等於會升或者跌。</div></div>
+     <h3>④ 同類信號歷史驗證</h3><div class="c">${vh}<div class="m">買入喺信號後下一日開市，持有後隔日開市賣；已扣0.2%成本；T+1。樣本少於30次唔可靠。</div></div>
+     <h3>⑧ 歷史相似場景</h3><div class="c">用6項特徵（5日、20日升跌、量比、RSI、離MA21幾多個ATR、波幅）搵呢隻股過去最相似嘅 ${sm.pick.length} 日：<table><tr><th>持有</th><th>相似日之後</th><th>任何一日</th></tr>${sm.res.map(r=>`<tr><td>${r.h}日</td><td>${sf(r.sim)}</td><td>${pc(r.all.avg)}</td></tr>`).join('')}</table>
+     <div class="m">最相似日期：${sm.dates.join('、')}。同一段行情嘅相鄰日子好相似，已盡量分開；相似唔代表重演。</div></div>`
+  }catch(e){d.innerHTML='<div class="c">分析失敗：'+esc(e.message)+'</div>'}}
+$('ana').onclick=()=>analyze($('one').value);
+// ---------- ④ 多股驗證 ----------
+$('poolb').onclick=async()=>{const box=$('pool');if(!ANOM.length){box.innerHTML='<div class="c">先掃描全市場</div>';return}
+  const codes=ANOM.slice(0,20).map(r=>r.code),acc={up:H.map(()=>[]),down:H.map(()=>[]),all:H.map(()=>[])};let ok=0;
+  box.innerHTML='<div class="c">驗證緊…</div>';
+  await pool(codes,3,async c=>{const k=await daily(c);if(k.length<120)return;const x=indicators(k);ok++;
+    for(let i=25;i<=k.length-8;i++){const t=typeAt(k,x,i);H.forEach((h,j)=>{const v=fwd(k,i,h);if(v==null)return;acc.all[j].push(v);if(t)acc[t][j].push(v)})}});
+  box.innerHTML=ok?`<div class="c">用 ${ok} 隻異常股、各約3年數據：<table><tr><th>持有</th><th>放量大升後</th><th>放量大跌後</th><th>任何一日</th></tr>${H.map((h,j)=>`<tr><td>${h}日</td><td>${sf(stat(acc.up[j]))}</td><td>${sf(stat(acc.down[j]))}</td><td>${pc(avg(acc.all[j]))}</td></tr>`).join('')}</table>
+   <div class="m">注意：股票係「今日先出現異常」揀出嚟嘅，過去表現有倖存者偏差；只用近3年；冇計滑價同漲跌停買唔到。要明顯高過「任何一日」同樣本夠多先有參考價值。</div></div>`:'<div class="c">攞唔到數據</div>'};
+// ---------- ⑨ 復盤 ----------
+$('revb').onclick=async()=>{const box=$('rev'),log=ST.get('rlog',[]);if(!log.length){box.innerHTML='<div class="c m">未有記錄。收市（15:00後）掃描一次先會記低。</div>';return}
+  box.innerHTML='<div class="c">對數中…</div>';const codes=[...new Set(log.map(l=>l.code))].slice(0,40),K={};
+  await pool(codes,3,async c=>{K[c]=await daily(c)});
+  const rows=[],acc=H.map(()=>[]),bas=H.map(()=>[]);
+  log.forEach(l=>{const k=K[l.code];if(!k)return;const j=k.findIndex(b=>b.t.replace(/-/g,'').slice(0,8)===l.d);if(j<0)return;const r=H.map(h=>fwd(k,j,h));if(r[0]==null)return;rows.push({l,r});r.forEach((v,q)=>v!=null&&acc[q].push(v))});
+  Object.values(K).forEach(k=>{if(!k||k.length<80)return;for(let i=25;i<k.length-8;i++)H.forEach((h,q)=>{const v=fwd(k,i,h);if(v!=null)bas[q].push(v)})});
+  box.innerHTML=rows.length?`<div class="c">已對返 ${rows.length} 個信號（共記錄 ${log.length} 個，未滿1個交易日嘅暫時唔計）：<table><tr><th>持有</th><th>異常信號後</th><th>同批股票任何一日</th></tr>${H.map((h,q)=>`<tr><td>${h}日</td><td>${sf(stat(acc[q]))}</td><td>${pc(avg(bas[q]))}</td></tr>`).join('')}</table>
+   <div class="m">最近信號：</div>${rows.slice(-12).reverse().map(({l,r})=>`<div class="m">${l.d} ${esc(l.name)} ${l.code}｜${l.tags.join('、')}｜1日 ${pc(r[0])}｜3日 ${pc(r[2])}</div>`).join('')}
+   <div class="m">要累積幾十個信號先有意義。呢個係用來知道「異常掃描」到底有冇用，唔係用來證明自己啱。</div></div>`:'<div class="c m">未有足夠時間過去嘅信號，過一兩個交易日再試。</div>'};
+// 還原15分鐘內掃描結果
+{const u=loadU(15*60e3);if(u){U=u;finish(u,'（用緊15分鐘內嘅結果）')}}
+</script></body></html>
