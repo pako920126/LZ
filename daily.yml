@@ -1,0 +1,31 @@
+name: 獵莊每日報告
+on:
+  schedule:
+    - cron: '35 6 * * 1-5'
+    - cron: '30 7 * * 1-5'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: lz-report
+  cancel-in-progress: false
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: 生成報告
+        run: node report.js
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          STOCK_LIST: ${{ vars.STOCK_LIST }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+      - name: 儲存報告
+        run: |
+          git config user.name "lz-bot"
+          git config user.email "lz-bot@users.noreply.github.com"
+          git add report.json
+          git diff --staged --quiet || (git commit -m "每日報告" && git pull --rebase -X theirs && git push)

@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>獵莊 · 每日報告</title>
+<style>
+body{margin:0;background:#111;color:#eee;font:15px/1.6 -apple-system,sans-serif;padding:16px;max-width:640px;margin:auto}
+h1{font-size:20px;margin:0}h2{font-size:16px;margin:20px 0 8px}h3{font-size:15px;margin:14px 0 4px;color:#ffc94d}
+.c{background:#1e1e1e;border-radius:10px;padding:12px;margin:8px 0}
+.m{color:#999;font-size:13px}.up{color:#ff5c5c}.dn{color:#3ecf6e}.w{color:#ffc94d}
+a{color:#ffc94d}li{margin:2px 0}ul{padding-left:20px;margin:4px 0}p{margin:6px 0}
+.row{display:flex;justify-content:space-between;gap:8px;border-top:1px solid #2c2c2c;padding:6px 0}.row:first-child{border:0}
+</style></head><body>
+<h1>獵莊 · 每日報告</h1>
+<div><a href="index.html">‹ 返回主頁</a></div>
+<div class="m">規則計算＋AI 整理，可能出錯，唔係投資建議，亦唔保證盈利。</div>
+<div id="app" class="c">載入中…</div>
+<script>
+const E=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const cl=v=>v>0?'up':v<0?'dn':'';const sg=v=>(v>0?'+':'')+(+v).toFixed(2)+'%';
+function md(t){const L=E(t).split('\n'),o=[];let ul=false;const inl=s=>s.replace(/\*\*(.+?)\*\*/g,'<b>$1</b>');
+ for(const l0 of L){const l=l0.trim();let m;
+  if(m=l.match(/^[-*]\s+(.*)/)){if(!ul){o.push('<ul>');ul=true}o.push('<li>'+inl(m[1])+'</li>');continue}
+  if(ul){o.push('</ul>');ul=false}
+  if(m=l.match(/^#{1,6}\s+(.*)/))o.push('<h3>'+inl(m[1])+'</h3>');else if(l)o.push('<p>'+inl(l)+'</p>')}
+ if(ul)o.push('</ul>');return o.join('')}
+function stock(s){const lk=`<a href="chart.html?code=${encodeURIComponent(s.code)}">${E(s.name)} ${E(s.code)}</a>`;
+ if(s.note)return `<div class="c">${lk}<div class="m">${E(s.note)}</div></div>`;
+ const r=s.risk,b=s.bot,n=s.now;
+ return `<div class="c">${lk}　<span class="${cl(s.pct)}">${s.price} (${sg(s.pct)})</span>
+ ${r?`<div>風險：<b>${E(r.level)}</b>${r.zone?`　觀察區 ${r.zone[0]}–${r.zone[1]}，止損參考 ${r.stop}`:''}</div><div class="m">${E((r.why||[]).join('；'))}</div>`:''}
+ ${b?`<div>機器人：${b.signal?`<span class="w">今日出現${b.signal==='B'?'買入':'賣出'}信號</span>`:'今日冇新信號'}${b.last?`　（最近：${b.last.type==='B'?'買':'賣'} ${E(b.last.date)}）`:''}</div>`:''}
+ ${n?`<div>現況：${E(n.verdict)}　支持 ${n.support}／壓力 ${n.resist}</div>`:''}
+ ${s.fin?`<div class="m">財報 ${E(s.fin.period)}：營收同比 ${s.fin.revYoY??'—'}%｜淨利同比 ${s.fin.profitYoY??'—'}%｜ROE ${s.fin.roe??'—'}%｜毛利率 ${s.fin.gross??'—'}%｜負債率 ${s.fin.debt??'—'}%｜現金含量 ${s.fin.cashRatio??'—'}</div>`:''}
+ ${s.similar?`<div class="m">相似場景（本股歷史：${E(s.similar.desc)}）：${s.similar.by.map(x=>`${x.h}日 平均${x.avg}%・勝率${Math.round(x.win*100)}%`).join('；')}（樣本 ${s.similar.by[0].n} 次，細樣本僅供參考）</div>`:''}
+ ${(s.tags||[]).concat(s.flags||[]).length?`<div class="m">${E((s.tags||[]).concat(s.flags||[]).join('、'))}</div>`:''}</div>`}
+function render(R){
+ const today=new Date(Date.now()+8*36e5).toISOString().slice(0,10).replace(/-/g,'');
+ const gen=new Date(R.generated).toLocaleString('zh-HK',{hour12:false});let h='';
+ h+=`<div class="m">生成時間：${E(gen)}　交易日：${E(R.tradeDate)}</div>`;
+ if(!R.final)h+=`<div class="w">⚠ 呢份係收市前（15:00前）數據，未係最終收市。</div>`;
+ if(R.tradeDate!==today)h+=`<div class="w">⚠ 報告唔係今日嘅（今日 ${today}），可能係假日、未更新或者任務失敗。</div>`;
+ const S=R.status||{};h+=`<div class="m">狀態：掃描 ${E(S.scan)}｜復盤 ${E(S.review)}｜行業 ${E(S.sector)}｜財務 ${E(S.fin)}｜AI ${E(S.ai)}${S.aiSearchError?`｜搜尋失敗：${E(S.aiSearchError)}`:''}</div>`;
+ const M=R.market,B=M.breadth;
+ h+=`<h2>市場環境</h2><div class="c"><b>${E(M.state)}</b>（${M.score}/8）${M.idx.map(i=>`<div class="row"><span>${E(i.n)}</span><span class="${cl(i.pct)}">${i.price} (${sg(i.pct)})</span><span class="m">${i.above?'MA21上':'MA21下'}・MACD${i.macd?'強':'弱'}</span></div>`).join('')}
+ <div class="m">${B.n} 隻：升 ${B.up}／跌 ${B.dn}，漲停 ${B.lu}／跌停 ${B.ld}，成交額約 ${B.amt} 億，中位數漲跌 ${B.med}%${M.why&&M.why.length?'<br>'+E(M.why.join('；')):''}</div></div>`;
+ h+=`<h2>AI 報告</h2><div class="c">`;
+ if(R.ai){h+=md(R.ai.text);h+=`<div class="m">模型：${E(R.ai.model)}${R.ai.search?'（有搜尋）':'（冇搜尋，唔含新聞）'}</div>`;
+  const src=(R.ai.sources||[]).filter(x=>/^https?:\/\//.test(x.url));if(src.length)h+='<div class="m">來源：'+src.map(x=>`<a href="${E(x.url)}" rel="noopener noreferrer" target="_blank">${E(x.title)}</a>`).join('、')+'</div>'}
+ else h+=`<div class="m">今次冇 AI 報告：${E(S.ai)}</div>`;h+='</div>';
+ h+=`<h2>行業變化</h2><div class="c">`;
+ if(R.sectors){const f=x=>`<div class="row"><span>${E(x.name)}</span><span class="${cl(x.pct)}">${sg(x.pct)}</span><span class="m">${x.flow==null?'':'主力 '+x.flow+'億'}${x.streak?'・連續'+(x.streak+1)+'日靠前':''}</span></div>`;
+  h+='<b>領漲</b>'+R.sectors.top.map(f).join('')+'<b>領跌</b>'+R.sectors.bot.map(f).join('')+'<div class="m">數據來自東方財富（接口未驗證），主力淨流入係估算。</div>'}
+ else h+=`<div class="m">行業數據今次攞唔到（${E(S.sector)}）</div>`;h+='</div>';
+ const cd=(R.candidates||[]).map(c=>R.anomalies.find(a=>a.code===c)).filter(Boolean);
+ h+=`<h2>候選觀察名單（${cd.length}）</h2><div class="m">規則篩選：異常信號＋風險唔係高＋冇賣出信號。係觀察名單，唔係買入建議，亦唔保證盈利。</div>${cd.map(stock).join('')||'<div class="c m">今次冇符合條件嘅（市場風險高或者信號未夠），空倉觀望都係一個選擇。</div>'}`;
+ h+=`<h2>異常信號（${R.anomalyCount} 隻，顯示前 ${R.anomalies.length}）</h2>${R.anomalies.map(stock).join('')||'<div class="c m">冇</div>'}`;
+ h+=`<h2>自選股</h2>${R.watch.map(stock).join('')||'<div class="c m">冇</div>'}`;
+ if(R.watchMissing&&R.watchMissing.length)h+=`<div class="m">攞唔到報價：${E(R.watchMissing.join(', '))}</div>`;
+ h+=`<h2>復盤</h2><div class="c">`;
+ if(R.review&&R.review.used){h+=`<div class="m">過去異常名單 ${R.review.used}/${R.review.total} 隻有足夠後續數據；次日開盤買入，扣0.2%成本</div>`+R.review.by.map(x=>`<div class="row"><span>${x.h} 日後</span><span>平均 ${x.sig.avg}%／中位 ${x.sig.med}%／勝率 ${Math.round(x.sig.win*100)}%（${x.sig.n}）</span><span class="m">全市場基準 ${x.base}%</span></div>`).join('')+`<div class="m">樣本細，只供參考，唔代表之後會同樣。</div>`}
+ else h+=`<div class="m">歷史名單未夠，需要累積幾日（${E(S.review)}）。</div>`;h+='</div>';
+ document.getElementById('app').outerHTML='<div id="app">'+h+'</div>'}
+fetch('report.json?'+Date.now()).then(r=>{if(!r.ok)throw 0;return r.json()}).then(j=>{try{render(j)}catch(e){document.getElementById('app').innerHTML='報告格式有問題：'+E(e.message);throw e}}).catch(()=>{if(document.getElementById('app').textContent.startsWith('報告格式'))return;
+ document.getElementById('app').innerHTML='搵唔到 report.json。<br>可能未跑過每日任務：去 GitHub 倉庫 → Actions → 獵莊每日報告 → Run workflow，等幾分鐘再重新整理。'});
+</script></body></html>
