@@ -61,11 +61,17 @@ function similar(k,x){const n=k.length,i=n-1,b=k[i],ru=k[i].c/k[i-1].c-1,vrT=b.v
 // ---------- 復盤 ----------
 const H=[1,2,3,5],fwd=(k,i,h,c=.002)=>i+1+h<k.length?k[i+1+h].o/k[i+1].o-1-c:null;
 const st=a=>({n:a.length,win:a.length?r2(a.filter(v=>v>0).length/a.length):0,avg:r2(avg(a)*100),med:r2(median(a)*100)});
-async function review(history){const hs=history.slice(-30),codes=[...new Set(hs.flatMap(h=>h.list.map(l=>l.code)))].slice(0,60),K={};
+async function review(history){const hs=history.slice(-30),codes=[...new Set(hs.flatMap(h=>h.list.map(l=>l.code).concat((h.cand||[]).map(l=>l.code))))].slice(0,80),K={};
   await pool(codes,3,async c=>{K[c]=await daily(c)});const acc=H.map(()=>[]),bas=H.map(()=>[]);let used=0;
   hs.forEach(h=>h.list.forEach(l=>{const k=K[l.code];if(!k)return;const j=k.findIndex(b=>b.t.replace(/-/g,'').slice(0,8)===h.d);if(j<0)return;const v=H.map(q=>fwd(k,j,q));if(v[0]==null)return;used++;v.forEach((x,q)=>x!=null&&acc[q].push(x))}));
   Object.values(K).forEach(k=>{if(!k||k.length<80)return;for(let i=25;i<k.length-8;i++)H.forEach((h,q)=>{const v=fwd(k,i,h);if(v!=null)bas[q].push(v)})});
-  return {used,total:hs.reduce((s,h)=>s+h.list.length,0),by:H.map((h,q)=>({h,sig:st(acc[q]),base:r2(avg(bas[q])*100)}))}}
+  // 前瞻實測：候選觀察名單（cand）嘅真實後續表現
+  const tacc=H.map(()=>[]),days=[];
+  hs.forEach(h=>{if(!h.cand)return;const items=h.cand.map(l=>{const k=K[l.code]||(null);if(!k)return {code:l.code,name:l.name,r:H.map(()=>null)};
+      const j=k.findIndex(b=>b.t.replace(/-/g,'').slice(0,8)===h.d);const v=j<0?H.map(()=>null):H.map(q=>fwd(k,j,q));v.forEach((x,q)=>x!=null&&tacc[q].push(x));return {code:l.code,name:l.name,r:v.map(x=>x==null?null:r2(x*100))}});
+    days.push({d:h.d,items})});
+  const tr=H.map((h,q)=>({h,...st(tacc[q]),worst:tacc[q].length?r2(Math.min(...tacc[q])*100):null,base:r2(avg(bas[q])*100)}));
+  return {used,total:hs.reduce((s,h)=>s+h.list.length,0),by:H.map((h,q)=>({h,sig:st(acc[q]),base:r2(avg(bas[q])*100)})),track:{days:days.reverse(),by:tr,since:days.length?days[days.length-1].d:null}}}
 // ---------- Gemini ----------
 async function pickModel(key){if(process.env.GEMINI_MODEL)return process.env.GEMINI_MODEL;
   const j=JSON.parse(await retry(()=>http('https://generativelanguage.googleapis.com/v1beta/models?pageSize=200',{headers:{'x-goog-api-key':key}})));
@@ -111,7 +117,8 @@ async function main(){
   R.status.fin=finOk?`ok：${finOk} 隻`:'失敗：'+(finBad||'冇候選');
   // 復盤：只記錄收市後嘅名單
   const history=(prev.history||[]).slice();
-  if(R.final&&!history.some(h=>h.d===R.tradeDate))history.push({d:R.tradeDate,list:an.slice(0,15).map(r=>({code:r.code,name:r.name,tags:r.tags}))});
+  const candList=R.candidates.map(c=>({code:c,name:(byCode[c]||{}).name||c}));
+  if(R.final){const e=history.find(h=>h.d===R.tradeDate);if(!e)history.push({d:R.tradeDate,list:an.slice(0,15).map(r=>({code:r.code,name:r.name,tags:r.tags})),cand:candList});else if(!e.cand)e.cand=candList}
   R.history=history.slice(-40);try{R.review=await review(R.history);R.status.review='ok'}catch(e){R.review=null;R.status.review='失敗：'+e.message.slice(0,120)}
   const key=process.env.GEMINI_API_KEY;R.ai=null;
   if(!key)R.status.ai='未設定 GEMINI_API_KEY，只有規則報告';

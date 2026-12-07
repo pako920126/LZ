@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>卦象回測</title>
+<style>body{margin:0 auto;max-width:640px;padding:16px;background:#111;color:#eee;font:15px/1.5 -apple-system,sans-serif}button{background:#c62f2f;color:#fff;border:0;border-radius:8px;padding:12px 18px;font-size:16px}.c{background:#1e1e1e;border-radius:10px;padding:12px;margin:8px 0}.m{color:#999;font-size:13px}</style></head><body>
+<h2>上證指數：卦象干支月相回測</h2>
+<p class="m">用收市後已知嘅資料，估下一個交易日升定跌。前70%日子學規律，後30%考試。</p>
+<button id="run">開始回測</button><div id="out"></div>
+<script>
+const TRI=['111','110','101','100','011','010','001','000']; // 乾兌離震巽坎艮坤（由下至上）
+const GUA=['乾為天,澤天夬,火天大有,雷天大壯,風天小畜,水天需,山天大畜,地天泰','天澤履,兌為澤,火澤睽,雷澤歸妹,風澤中孚,水澤節,山澤損,地澤臨','天火同人,澤火革,離為火,雷火豐,風火家人,水火既濟,山火賁,地火明夷','天雷无妄,澤雷隨,火雷噬嗑,震為雷,風雷益,水雷屯,山雷頤,地雷復','天風姤,澤風大過,火風鼎,雷風恒,巽為風,水風井,山風蠱,地風升','天水訟,澤水困,火水未濟,雷水解,風水渙,坎為水,山水蒙,地水師','天山遯,澤山咸,火山旅,雷山小過,風山漸,水山蹇,艮為山,地山謙','天地否,澤地萃,火地晉,雷地豫,風地觀,水地比,山地剝,坤為地'].map(r=>r.split(','));
+function guaAt(k,i){const b=[0,1,2,3,4,5].map(j=>k[i-j].c>=k[i-j].o?'1':'0').join('');return GUA[TRI.indexOf(b.slice(0,3))][TRI.indexOf(b.slice(3))]}
+const G='甲乙丙丁戊己庚辛壬癸',Z='子丑寅卯辰巳午未申酉戌亥';
+const dayNo=d=>Math.round(Date.parse(d)/864e5);
+const gz=d=>{const i=((dayNo(d)-dayNo('2000-01-01')+54)%60+60)%60;return G[i%10]+Z[i%12]};
+// 月相為近似值，分8段
+const moon=d=>{const a=(Date.parse(d+'T07:00:00Z')-Date.UTC(2000,0,6,18,14))/864e5/29.530588853;return Math.floor((((a%1)+1)%1)*8+.5)%8};
+const digit=c=>{const s=c.toFixed(2).replace('.',''),n=[...s].reduce((a,x)=>a+ +x,0);return n%8+'-'+n%6};
+const FEATURES=[['日K六爻卦',(k,i)=>guaAt(k,i)],['下一日日干支',(k,i)=>gz(k[i+1].t)],['下一日天干',(k,i)=>gz(k[i+1].t)[0]],['下一日地支',(k,i)=>gz(k[i+1].t)[1]],['下一日月相',(k,i)=>moon(k[i+1].t)],['收市價數字卦',(k,i)=>digit(k[i].c)],['卦＋下一日地支',(k,i)=>guaAt(k,i)+gz(k[i+1].t)[1]]];
+function score(keys,y,cut){const m={};let up=0;for(let i=0;i<cut;i++){const s=m[keys[i]]??=[0,0];s[0]+=y[i];s[1]++;up+=y[i]}
+  const base=up*2>=cut?1:0;let hit=0;for(let i=cut;i<y.length;i++){const s=m[keys[i]];hit+=(s&&s[0]*2!==s[1]?+(s[0]*2>s[1]):base)===y[i]}return hit/(y.length-cut)}
+function test(k){const idx=[];for(let i=5;i<k.length-1;i++)idx.push(i);
+  const y=idx.map(i=>+(k[i+1].c>k[i].c)),cut=Math.floor(y.length*.7),exam=y.slice(cut),upTrain=y.slice(0,cut).reduce((a,b)=>a+b,0)*2>=cut?1:0;
+  let seed=7;const rnd=()=>(seed=seed*16807%2147483647)/2147483647;
+  const rows=FEATURES.map(([name,f])=>{const keys=idx.map(i=>f(k,i)),acc=score(keys,y,cut);
+    // 打亂配對500次：睇純粹撞彩可以去到幾高
+    const luck=[];for(let n=0;n<500;n++){const p=[...keys];for(let i=p.length-1;i>0;i--){const j=Math.floor(rnd()*(i+1));[p[i],p[j]]=[p[j],p[i]]}luck.push(score(p,y,cut))}
+    luck.sort((a,b)=>a-b);return {name,acc,luck:luck[494]}});
+  return {rows,n:y.length,exam:exam.length,base:exam.filter(v=>v===upTrain).length/exam.length}}
+function load(){return new Promise((ok,no)=>{const s=document.createElement('script');s.src='https://web.ifzq.gtimg.cn/appstock/app/fqkline/get?_var=idx&param=sh000001,day,,,2000,qfq';
+  s.onload=()=>{try{const d=window.idx.data.sh000001;ok((d.qfqday||d.day).map(r=>({t:r[0],o:+r[1],c:+r[2]})))}catch{no(new Error('數據格式唔啱'))}};s.onerror=()=>no(new Error('連線失敗'));document.body.appendChild(s)})}
+const p=x=>(x*100).toFixed(1)+'%';
+document.getElementById('run').onclick=async()=>{const o=document.getElementById('out');o.textContent='計算中…';
+  try{let k=await load();const sh=new Date(Date.now()+8*36e5);if(k.at(-1).t===sh.toISOString().slice(0,10)&&sh.getUTCHours()<15)k=k.slice(0,-1);
+    if(k.length<200)throw new Error('數據太少：'+k.length+'日');const r=test(k);
+    o.innerHTML=`<p class="m">${k[0].t} 至 ${k.at(-1).t}，考試 ${r.exam} 日</p><div class="c">對照：唔睇卦，只跟舊數據多數方向估<br><b>${p(r.base)}</b></div>`+r.rows.map(x=>`<div class="c">${x.name}：命中 <b>${p(x.acc)}</b><br><span class="m">撞彩上限約 ${p(x.luck)}</span><br>${x.acc>x.luck&&x.acc>r.base?'高過撞彩同對照，值得用新日子再驗':'未見勝過撞彩或對照'}</div>`).join('')+'<p class="m">一次試7種，偶然有一種過關都唔出奇。時辰未測：日線收市時辰日日一樣。數字卦拆法由 Claude 暫定。未計交易成本。</p>'}
+  catch(e){o.textContent='失敗：'+e.message}};
+</script></body></html>

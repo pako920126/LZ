@@ -1,0 +1,32 @@
+<!doctype html>
+<html lang="zh-Hant"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>獵莊 · 實測成績</title>
+<style>
+body{margin:0;background:#111;color:#eee;font:15px/1.6 -apple-system,sans-serif;padding:16px;max-width:640px;margin:auto}
+h1{font-size:20px;margin:0}h2{font-size:16px;margin:20px 0 8px}
+.c{background:#1e1e1e;border-radius:10px;padding:12px;margin:8px 0}
+.m{color:#999;font-size:13px}.up{color:#ff5c5c}.dn{color:#3ecf6e}.w{color:#ffc94d}a{color:#ffc94d}
+table{width:100%;border-collapse:collapse;font-size:13px}td,th{padding:5px 3px;text-align:right;border-top:1px solid #2c2c2c}th{color:#999;font-weight:400}td:first-child,th:first-child{text-align:left}
+</style></head><body>
+<h1>獵莊 · 實測成績</h1>
+<div><a href="index.html">‹ 返回主頁</a>　<a href="report.html">每日報告 ›</a></div>
+<div class="m">每日收市後記低「候選觀察名單」，之後用真實價格對照：收市出信號，次日開盤買入，持有 1/2/3/5 日後開盤賣出，扣 0.2% 成本。呢個係前瞻記錄，唔係回測。</div>
+<div id="app" class="c">載入中…</div>
+<script>
+const E=s=>String(s==null?'':s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const cl=v=>v>0?'up':v<0?'dn':'';const f=v=>v==null?'<span class="m">待</span>':`<span class="${cl(v)}">${v>0?'+':''}${v.toFixed(1)}%</span>`;
+const dd=d=>d.slice(0,4)+'-'+d.slice(4,6)+'-'+d.slice(6,8);
+function render(R){const T=R.review&&R.review.track;let h='';
+ if(!T||!T.days.length){document.getElementById('app').outerHTML='<div id="app" class="c">仲未有記錄。每個交易日收市後（15:00 後）嗰次運行會記低候選名單；如果當日冇符合條件嘅，會記為空名單。需要累積幾日先有成績。</div>';return}
+ const n=Math.max(...T.by.map(x=>x.n));
+ h+=`<div class="m">記錄由 ${dd(T.since)} 起，共 ${T.days.length} 個交易日，生成於 ${E(new Date(R.generated).toLocaleString('zh-HK',{hour12:false}))}</div>`;
+ h+=n<30?`<div class="w">⚠ 現時最多得 ${n} 個已完成樣本，遠遠唔夠下結論。一般要幾十至過百次先有參考價值，仲要經歷唔同市況。</div>`:'';
+ h+=`<h2>累計成績</h2><div class="c"><table><tr><th>持有</th><th>樣本</th><th>勝率</th><th>平均</th><th>中位</th><th>最差</th><th>全市場基準</th></tr>`+
+ T.by.map(x=>`<tr><td>${x.h} 日</td><td>${x.n}</td><td>${x.n?Math.round(x.win*100)+'%':'—'}</td><td>${x.n?f(x.avg):'—'}</td><td>${x.n?f(x.med):'—'}</td><td>${x.worst==null?'—':f(x.worst)}</td><td>${x.base>0?'+':''}${x.base}%</td></tr>`).join('')+
+ `</table><div class="m">全市場基準＝同期所有股票隨機日子買入嘅平均。要贏過基準，同時平均盈虧為正，先算有作用。勝率高但「最差」好大，長遠都可能蝕。</div></div>`;
+ h+=`<h2>逐日記錄</h2>`+T.days.map(d=>`<div class="c"><b>${dd(d.d)}</b>${d.items.length?`<table><tr><th>股票</th><th>1日</th><th>2日</th><th>3日</th><th>5日</th></tr>${d.items.map(i=>`<tr><td><a href="chart.html?code=${encodeURIComponent(i.code)}">${E(i.name)}</a></td>${i.r.map(v=>`<td>${f(v)}</td>`).join('')}</tr>`).join('')}</table>`:'<div class="m">當日冇符合條件嘅候選（空倉觀望）</div>'}</div>`).join('');
+ h+=`<div class="m">「待」＝未夠日數或者數據未更新。名單來自規則篩選，唔係買入建議，亦唔保證盈利。</div>`;
+ document.getElementById('app').outerHTML='<div id="app">'+h+'</div>'}
+fetch('report.json?'+Date.now()).then(r=>{if(!r.ok)throw 0;return r.json()}).then(j=>{try{render(j)}catch(e){document.getElementById('app').innerHTML='格式有問題：'+E(e.message)}}).catch(()=>{document.getElementById('app').innerHTML='搵唔到 report.json，要先跑過每日任務。'});
+</script></body></html>

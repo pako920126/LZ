@@ -14,8 +14,9 @@ body{display:flex;flex-direction:column}
 .up{color:#ff5c5c}.dn{color:#3ecf6e}a{color:#999;text-decoration:none}
 </style></head><body>
 <div id="hd"><div><b id="nm">載入中…</b> <span id="pr"></span></div><a href="index.html">返回</a></div>
-<div id="bar"><button data-p="day" class="on">日K</button><button data-p="week">周K</button><button data-p="month">月K</button><button id="bt">機器人</button><input id="ep" title="EXPMA 四個週期" value="5,10,20,60"></div>
+<div id="bar"><button data-p="day" class="on">日K</button><button data-p="week">周K</button><button data-p="month">月K</button><button id="bt">機器人</button><button id="gx">卦象</button><input id="ep" title="EXPMA 四個週期" value="5,10,20,60"></div>
 <div id="bot" style="display:none;position:absolute;top:84px;left:6px;right:6px;max-height:68%;overflow:auto;background:#101010;border:1px solid #444;border-radius:10px;padding:10px;font-size:13px;line-height:1.55;z-index:5"></div>
+<div id="gp" style="display:none;position:absolute;top:84px;left:6px;right:6px;max-height:68%;overflow:auto;background:#101010;border:1px solid #444;border-radius:10px;padding:10px;font-size:13px;line-height:1.55;z-index:5"></div>
 <canvas id="c"></canvas>
 <script src="core.js"></script>
 <script>
@@ -108,8 +109,8 @@ function draw(){
   hdr(P[3],[['KDJ(9,3,3)'],['K:'+f(X.K[ci]),'#ff9a3c'],['D:'+f(X.D[ci]),'#e86bd0'],['J:'+f(X.J[ci]),'#ddd']]);
   // 游標
   if(cur!=null){const x=Xp(cur);g.strokeStyle='#888';g.setLineDash([3,3]);g.beginPath();g.moveTo(x,0);g.lineTo(x,H);g.stroke();g.setLineDash([]);
-    const b=K[cur];g.fillStyle='#111';g.fillRect(6,H*.5-50,150,48);g.fillStyle='#ddd';g.fillText(b.t.slice(0,10),10,H*.5-40);
-    g.fillText(`開 ${f(b.o)}  收 ${f(b.c)}`,10,H*.5-26);g.fillText(`高 ${f(b.h)}  低 ${f(b.l)}`,10,H*.5-12)}
+    const b=K[cur];g.fillStyle='#111';g.fillRect(6,H*.5-50,150,62);g.fillStyle='#ddd';g.fillText(b.t.slice(0,10),10,H*.5-40);
+    g.fillText(`開 ${f(b.o)}  收 ${f(b.c)}`,10,H*.5-26);g.fillText(`高 ${f(b.h)}  低 ${f(b.l)}`,10,H*.5-12);if(cur>=5)g.fillText('卦 '+guaAt(K,cur),10,H*.5+2)}
 }
 // 拖動、縮放、點擊
 const ptr=new Map();let moved=0,pinch=null;const cv=$('c');
@@ -120,7 +121,17 @@ cv.onpointermove=e=>{const p=ptr.get(e.pointerId);if(!p)return;
 cv.onpointerup=cv.onpointercancel=e=>{if(ptr.size===1&&moved<=6&&K.length){const n=Math.round(view.n),s=Math.max(0,Math.round(view.end)-n),i=s+Math.floor(e.offsetX/((cv.clientWidth-50)/n));
   cur=(i<0||i>=K.length||i===cur)?null:i;draw()}ptr.delete(e.pointerId);pinch=null};
 cv.onwheel=e=>{e.preventDefault();view.n*=e.deltaY>0?1.1:.9;draw()};
-document.querySelectorAll('#bar button[data-p]').forEach(b=>b.onclick=()=>{document.querySelectorAll('#bar button[data-p]').forEach(x=>x.classList.remove('on'));b.classList.add('on');period=b.dataset.p;getK().catch(e=>$('nm').textContent='攞唔到數據：'+e.message)});
+document.querySelectorAll('#bar button[data-p]').forEach(b=>b.onclick=()=>{document.querySelectorAll('#bar button[data-p]').forEach(x=>x.classList.remove('on'));b.classList.add('on');period=b.dataset.p;$('gp').style.display='none';getK().catch(e=>$('nm').textContent='攞唔到數據：'+e.message)});
 $('ep').value=ST.get('ep','5,10,20,60');$('ep').onchange=()=>{ST.set('ep',$('ep').value);calc();draw()};
+const TRI=['111','110','101','100','011','010','001','000']; // 乾兌離震巽坎艮坤（由下至上）
+const GUA=['乾為天,澤天夬,火天大有,雷天大壯,風天小畜,水天需,山天大畜,地天泰','天澤履,兌為澤,火澤睽,雷澤歸妹,風澤中孚,水澤節,山澤損,地澤臨','天火同人,澤火革,離為火,雷火豐,風火家人,水火既濟,山火賁,地火明夷','天雷无妄,澤雷隨,火雷噬嗑,震為雷,風雷益,水雷屯,山雷頤,地雷復','天風姤,澤風大過,火風鼎,雷風恒,巽為風,水風井,山風蠱,地風升','天水訟,澤水困,火水未濟,雷水解,風水渙,坎為水,山水蒙,地水師','天山遯,澤山咸,火山旅,雷山小過,風山漸,水山蹇,艮為山,地山謙','天地否,澤地萃,火地晉,雷地豫,風地觀,水地比,山地剝,坤為地'].map(r=>r.split(','));
+function guaAt(k,i){const b=[0,1,2,3,4,5].map(j=>k[i-j].c>=k[i-j].o?'1':'0').join('');return GUA[TRI.indexOf(b.slice(0,3))][TRI.indexOf(b.slice(3))]}
+const PN={day:'日',week:'周',month:'月'};
+function guaPanel(){if(K.length<20)return '<div class="m">K線太少，唔排卦</div>';
+  const i=K.length-1,name=guaAt(K,i),rows=[1,3,5].map(h=>{const hit=[],all=[];for(let j=5;j+h<K.length;j++){const r=K[j+h].c/K[j].c-1;all.push(r);if(guaAt(K,j)===name)hit.push(r)}
+    const t=a=>a.length?`升 ${Math.round(a.filter(x=>x>0).length/a.length*100)}%，平均 ${(a.reduce((s,x)=>s+x,0)/a.length*100).toFixed(2)}%`:'無紀錄';
+    return `之後 ${h} 根${PN[period]}K：同卦 ${hit.length} 次，${t(hit)}｜任何時候 ${all.length} 次，${t(all)}`});
+  return `<b>${PN[period]}K 卦象：${name}</b>（最新一根 ${K[i].t.slice(0,10)}；取最近 6 根K線，收≥開為陽爻，最新一根為初爻）<br>${rows.join('<br>')}<div class="m" style="margin-top:6px">${period==='day'?'日K最新一根如果未收市，卦象會隨盤中價變。':''}研究用，唔影響買賣信號。同卦次數少，或者同「任何時候」差唔多，即係睇唔出作用；要睇邊個卦有用，請用 lab.html 做訓練同驗證分開嘅測試。</div>`}
+$('gx').onclick=()=>{const p=$('gp');p.style.display=p.style.display==='none'?'block':'none';if(p.style.display==='block')p.innerHTML=guaPanel()};
 window.onresize=draw;head();getK().catch(e=>$('nm').textContent='攞唔到數據：'+e.message);
 </script></body></html>
