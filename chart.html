@@ -34,7 +34,7 @@ function calc(){
   const x=indicators(K);x.hist=x.dif.map((d,i)=>2*(d-x.dea[i]));x.J=x.K.map((k,i)=>3*k-2*x.D[i]);
   x.ex=params().map(n=>ema(x.c,n));
   // 九轉：連續收市價同4日前比較，1至9
-  x.bot=botEngine(K,x,code);x.now=judgeNow(K,x);x.td=K.map(()=>0);let b=0,s=0;
+  x.bot=botEngine(K,x,code);x.botOld=botEngine(K,x,code,0.002,false);x.now=judgeNow(K,x);x.td=K.map(()=>0);let b=0,s=0;
   for(let i=4;i<K.length;i++){if(K[i].c<K[i-4].c){b++;s=0}else if(K[i].c>K[i-4].c){s++;b=0}else{b=0;s=0}
     if(b>9)b=1;if(s>9)s=1;x.td[i]=b?-b:s}
   X=x}
@@ -55,7 +55,7 @@ function botPanel(){
   <hr style="border-color:#333"><b>買入條件（最新一支K線 ${t(K.length-1)}）</b> ${bt.buy.score}/${bt.buy.need}分 ${bt.buy.ok?'<b style="color:#ff5c5c">已符合</b>':'未符合'}
   ${li(bt.buy.c)}<div class="m">${bt.buy.must}</div>
   <div style="margin-top:6px"><b>賣出條件</b> ${bt.sell.score}/${bt.sell.need}分 ${bt.sell.ok?'<b style="color:#3ecf6e">已符合</b>':'未符合'}</div>${li(bt.sell.c)}
-  <hr style="border-color:#333"><b>歷史模擬</b>：${bt.stats.n} 次，勝率 ${pc(bt.stats.win)}，平均每次 ${pc(bt.stats.avg)}，累計 ${pc(bt.stats.total)}，最大回撤 ${pc(bt.stats.dd)}；同期買入持有 ${pc(bt.stats.hold)}${bt.stats.n<30?'。<b>樣本太少，唔可靠</b>':''}
+  <hr style="border-color:#333"><b>歷史模擬</b>：${bt.stats.n} 次，勝率 ${pc(bt.stats.win)}，平均每次 ${pc(bt.stats.avg)}，累計 ${pc(bt.stats.total)}，最大回撤 ${pc(bt.stats.dd)}；同期買入持有 ${pc(bt.stats.hold)}${bt.stats.n<30?'。<b>樣本太少，唔可靠</b>':''}${X.botOld?`<br><span class="m">未加量比規則嘅舊版：${X.botOld.stats.n} 次，勝率 ${pc(X.botOld.stats.win)}，累計 ${pc(X.botOld.stats.total)}，最大回撤 ${pc(X.botOld.stats.dd)}</span>`:''}
   <div class="m">買喺信號後下一日開市，賣同樣；止蝕=買價下2倍ATR；買入當日唔可以賣；成本0.2%（假設）；漲跌停只作簡單處理。</div>
   <div style="margin-top:6px"><b>最近信號</b></div>${mk.map(m=>`<div>${m.type==='B'?'<span class="up">買</span>':'<span class="dn">賣</span>'} ${t(m.i)}：${esc(m.why.join('、'))}</div>`).join('')||'<div class="m">未有</div>'}
   <div class="m" style="margin-top:6px">買賣點要等條件齊先出現，所以會喺低位或高位之後幾日先標出，唔會剛好標喺最低點或最高點。呢啲係規則判斷，唔係預測，唔好單靠佢落注。</div>
